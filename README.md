@@ -75,7 +75,7 @@ END OF TASK
 | `[Deploy Unit](unit_type, (x, y))` | move a unit of that type to (x, y) |
 | `[Attack Enemy](unit_type, enemy_type)` | a unit of that type attacks an enemy `worker`, `light`, `heavy`, `ranged`, `base` or `barrack` |
 
-### 🎮 LLM vs AI bot
+### 🔁 Game Loop
 
 ```python
 import numpy as np
@@ -116,6 +116,53 @@ env.close()
 
 For LLM vs LLM, use `num_selfplay_envs=2, num_bot_envs=0`, call `switch_fight_for("blue")` or `switch_fight_for("red")` before the interface calls for each side (both sides read `obs[0]`), and pass `np.array([blue_actions, red_actions])` to `env.step`. The interface prints each unit's task and action to stdout.
 
+## 🏁 Run Matches
+
+Run the scripts from the repository root. Defaults come from `configs/configs.yaml`, and `--map_index` picks a map from `CHOSEN_MAPS` in `benchmark/utils.py` (e.g. `3` is `basesWorkers8x8`, `4` is `basesWorkers16x16`).
+
+```bash
+# AI bot vs AI bot
+python -m benchmark.aibot_vs_aibot --blue coacAI --red workerRushAI --map_index 3
+
+# LLM (blue) vs AI bot (red)
+python -m benchmark.llm_vs_aibot --blue gpt-4o --blue_prompt zero_shot --red coacAI --map_index 3
+
+# LLM vs LLM
+python -m benchmark.llm_vs_llm --blue gpt-4o --blue_prompt zero_shot --red deepseek-chat --red_prompt zero_shot --map_index 3
+
+# Batch runs (edit the model and opponent lists first)
+bash benchmark/run.sh
+```
+
+- **AI bots**: `randomBiasedAI`, `randomAI`, `passiveAI`, `workerRushAI`, `lightRushAI`, `coacAI`, `naiveMCTSAI` (and `mayari` against an LLM).
+- **Prompts**: `zero_shot`, `few_shot`, `zero_shot_w_tips`, `few_shot_w_tips`, `few_shot_w_reflect`. All but `zero_shot` read `configs/prompts/<map>_few_shot.yaml`, which exists for `basesWorkers8x8` and `basesWorkers16x16`.
+- **LLMs**: the model name picks the client in `llm_agents/llm_agent.py`:
+
+  | Model name contains | API settings |
+  | --- | --- |
+  | `gpt`, `o1` | `OPENAI_API_KEY`, `OPENAI_API_BASE` |
+  | `claude`, `gemini` | `OPENAI_API_KEY`, sent through `api.openai-proxy.org` |
+  | `deepseek` | `DEEPSEEK_API_KEY` |
+  | `qwen` | `Qwen2-72B-Instruct` with `QWEN2_BASE`, `QWEN2_KEY` |
+
+- The LLM asks for a new plan every `--tasks_update_interval` steps (default 100). If its reply has no usable task list, its units get no new tasks until the next plan.
+- A game ends when one side is destroyed or after `--max_steps` steps (a draw).
+
+Each game writes `runs_<...>/<blue>_vs_<red>/<map>_<i>/`, with `configs.yaml` (the arguments) and `run.log` (prompts, LLM replies, per-step unit actions, the winner and the game statistics). Add `--record_video` to also save a video of the game (needs a display and FFmpeg).
+
+## 📊 Evaluate
+
+```bash
+python -m benchmark.extract_results runs_gpt-4o_vs_rule
+```
+
+This reads every `run.log` in the folder and writes `runs_gpt-4o_vs_rule/results.log` (or a file given as the second argument):
+
+- **Matches Overview**: for each match (`<blue> vs <red>`), the winner of each round and the total points, counting +1 for a blue win, -1 for a red win and 0 for a draw.
+- **Matches Details**: for each round, the end step and both sides' statistics from `benchmark/metric.py`: unit production, unit kills, unit losses, damage dealt, damage taken, resources spent and resources harvested.
+
+Games that crashed have no result line in `run.log` and are not counted.
+
 ## 📁 Directory Structure Description
 
 ```plain text
@@ -131,6 +178,20 @@ For LLM vs LLM, use `num_selfplay_envs=2, num_bot_envs=0`, call `switch_fight_fo
   - script_mapping.py  # mapping LLM tasks to action tensors
   - task2actions.py  # parameterized skills
   - utils.py  # path planning, task parsing and task bookkeeping
+- llm_agents/  # wrapping LLM
+  - llm_agent.py  # LLM clients and prompting strategies
+  - prompts.py  # prompt templates
+- configs/
+  - configs.yaml  # default run arguments
+  - prompts/  # prompt templates, few-shot examples and tips
+- benchmark/  # running and evaluating matches
+  - aibot_vs_aibot.py  # rule-based AI bot vs rule-based AI bot
+  - llm_vs_aibot.py  # LLM vs rule-based AI bot
+  - llm_vs_llm.py  # LLM vs LLM
+  - run.sh  # batch runs
+  - metric.py  # per-game statistics
+  - extract_results.py  # results report from run logs
+  - utils.py  # map list and command-line arguments
 - build.sh  # Compiling Java microRTS
 - poetry.lock
 - pyproject.toml
