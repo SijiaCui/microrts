@@ -182,24 +182,34 @@ python -m benchmark.sweep experiments/qwen3_8b_prompts.yaml            # play th
 ```
 
 - Each pair is played by its runner: bot vs bot, LLM vs bot or LLM vs LLM. An AI bot can't play blue against an LLM.
-- Maps, methods, bots and API keys are checked before any game starts.
-- Games go to `runs/<experiment>/` (the file name without `.yaml`), and `results.log` and `results.csv` are written there at the end. Running an experiment again adds rounds.
+- Maps, methods, bots, API keys and few-shot files are checked before any game starts.
+- Games go to `runs/<experiment>/` (the file name without `.yaml`). At the end the evaluation report is printed and written there as `summary.md`, with `results.csv` and `results.log`. Running an experiment again adds rounds.
 - `experiments/bot_baselines.yaml` plays every AI bot against every AI bot.
 - To add a method, write a class with `run(obs_text) -> reply` in `llm_agents/methods.py` and add it to `METHODS`.
 
 ## 📊 Evaluate
 
 ```bash
-python -m benchmark.extract_results runs/qwen3_8b_prompts
+python -m benchmark.evaluate runs/qwen3_8b_prompts                       # -> runs/qwen3_8b_prompts/summary.md
+python -m benchmark.evaluate runs/qwen3_8b_prompts runs/bot_baselines    # merge experiments into one report
 ```
 
-This reads every `run.log` in the folder and writes `results.log` and `results.csv` there:
+This reads every `run.log` in the folders and writes:
 
-- **Matches Overview**: for each match (`<blue> vs <red>`), the winner of each game and the total points, counting +1 for a blue win, -1 for a red win and 0 for a draw.
-- **Matches Details**: for each game, the end step and both sides' statistics from `benchmark/metric.py`: unit production, unit kills, unit losses, damage dealt, damage taken, resources spent and resources harvested.
-- **results.csv**: one row per game with the match, players, map, round, winner, points, end step and both sides' statistics, ready for e.g. pandas.
+- **summary.md**: the report.
+  - a leaderboard: each player's wins, draws, losses and score (win 1, draw 0.5) on either side, with a 95% interval
+  - a head-to-head table
+  - scores by map
+  - mean game statistics
+  - games with LLM API errors and games without a result, which are not counted
+- **results.csv**: one row per game, with the players, map, round, winner, end step, failed LLM calls and both sides' statistics, ready for e.g. pandas.
+- **results.log**: the points of each `<blue> vs <red>` match from blue's side (+1 win, -1 loss, 0 draw) and each game's final statistics. `python -m benchmark.extract_results runs/<exp>` writes only this and the CSV.
 
-Games that crashed have no result line in `run.log` and are not counted.
+**[docs/evaluation.md](docs/evaluation.md)** is the evaluation guide:
+- the bots, methods, models and maps you can pit against each other
+- ready-to-copy experiment recipes
+- how to read the report
+- pitfalls for fair comparisons
 
 ## 📁 Directory Structure Description
 
@@ -230,9 +240,11 @@ Games that crashed have no result line in `run.log` and are not counted.
   - sweep.py  # run an experiment YAML
   - replay.py  # self-contained HTML replay (--save_replay)
   - metric.py  # per-game statistics
+  - evaluate.py  # evaluation report (summary.md): leaderboard, head to head, by map
   - extract_results.py  # results.log and results.csv from run logs
   - utils.py  # maps and bots, command-line arguments, the game loop shared by the scripts
 - experiments/  # experiment definitions (YAML)
+- docs/evaluation.md  # evaluation guide
 - runs/  # game outputs, not tracked by git
 - build.sh  # Compiling Java microRTS
 - pyproject.toml

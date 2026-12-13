@@ -2,7 +2,8 @@
 
 python -m benchmark.sweep experiments/<name>.yaml [--dry_run]
 
-Games go to runs/<name>/; results.log and results.csv are written there at the end.
+Games go to runs/<name>/; at the end the evaluation (benchmark/evaluate.py) is printed
+and written there as summary.md, next to results.log and results.csv.
 Running an experiment again adds rounds. A player is an AI bot name or model@method.
 See experiments/*.yaml for the format.
 """
@@ -15,9 +16,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import yaml
 
-from benchmark.extract_results import extract_results
+from benchmark.evaluate import evaluate
 from benchmark.utils import AI_MAPPING, MAPS
-from llm_agents import METHODS, make_llm
+from llm_agents import METHODS, make_agent
 
 
 def player_flags(side: str, player: str) -> list:
@@ -98,12 +99,14 @@ def main():
         print(f"{len(games)} games -> runs/{exp}/")
         return
 
-    models = {p.partition("@")[0] for p in config["blue"] + config["red"] if p not in AI_MAPPING}
-    for model in sorted(models):  # fail now, not in every game, if an API key is missing
-        try:
-            make_llm(model, 0.7, 1)
-        except Exception as e:
-            sys.exit(f"sweep: {model}: {e}")
+    # fail now, not in every game, on a missing API key or a missing few-shot file
+    for player in sorted({p for p in config["blue"] + config["red"] if p not in AI_MAPPING}):
+        model, _, method = player.partition("@")
+        for map_name in config["maps"]:
+            try:
+                make_agent(model, method, 0.7, 1, map_name)
+            except Exception as e:
+                sys.exit(f"sweep: {player} on {map_name}: {e}")
 
     failures = 0
     with ThreadPoolExecutor(config.get("jobs", 1)) as pool:
@@ -115,7 +118,8 @@ def main():
 
     runs_dir = os.path.join("runs", exp)
     if os.path.isdir(runs_dir):
-        print(f"{extract_results(runs_dir)} games -> {runs_dir}/results.log, results.csv")
+        print("\n" + evaluate([runs_dir], os.path.join(runs_dir, "summary.md")))
+        print(f"-> {runs_dir}/summary.md, results.csv, results.log")
     if failures:
         sys.exit(f"{failures} of {len(games)} games failed")
 

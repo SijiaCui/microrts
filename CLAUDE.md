@@ -22,6 +22,7 @@ python -m benchmark.aibot_vs_aibot --blue coacAI --red workerRushAI --map basesW
 python -m benchmark.llm_vs_aibot --blue Qwen/Qwen3-8B --blue_method zero_shot --red coacAI --map basesWorkers8x8 [--save_replay]
 python -m benchmark.llm_vs_llm --blue <model> --blue_method zero_shot --red <model> --red_method few_shot
 python -m benchmark.sweep experiments/<name>.yaml [--dry_run]   # an experiment: many games, in parallel
+python -m benchmark.evaluate runs/<exp> [runs/<exp2> ...]       # report: leaderboard, head to head, by map (summary.md)
 python -m benchmark.extract_results runs/<exp>                  # writes results.log and results.csv there
 python -m llm_agents.llm Qwen/Qwen3-8B                          # check an API key and endpoint
 ```
@@ -93,11 +94,13 @@ env.step(np.array(actions_of_all_llm_sides))
 
 - A player is named by its bot name or `model@method` (`player_label`). `make_run_dir` creates `runs/<exp>/<blue>_vs_<red>/<map>_<i>/` with `configs.yaml`, numbering `<i>` safely when games run in parallel. Slashes in model names become dashes. `--exp` defaults to `adhoc`.
 - `run_game` redirects stdout to `run.log` in that folder, so any `print` inside the game goes to the log, not the terminal. At the end it prints `<winner> | <run_dir>` to the terminal.
-- `sweep.py` plays an experiment YAML from `experiments/`. Every blue × red × map combination is played `rounds` times, with `jobs` games in parallel. Each game is a subprocess, because there is one JVM per process. The pair decides the runner (bot vs bot, LLM vs bot, or LLM vs LLM); an AI bot can't play blue against an LLM. Names and API keys are checked before any game starts. The experiment's name is its file name, and its games go to `runs/<name>/`. At the end the sweep runs `extract_results` there.
-- `extract_results.py` writes `results.log` (a readable report) and `results.csv` (one row per game, with both sides' metrics).
+- `sweep.py` plays an experiment YAML from `experiments/`. Every blue × red × map combination is played `rounds` times, with `jobs` games in parallel. Each game is a subprocess, because there is one JVM per process. The pair decides the runner (bot vs bot, LLM vs bot, or LLM vs LLM); an AI bot can't play blue against an LLM. Names, API keys and few-shot files are checked before any game starts, by building each LLM player's agent on each map. The experiment's name is its file name, and its games go to `runs/<name>/`. At the end the sweep runs `evaluate` there.
+- `extract_results.py` writes `results.log` and `results.csv` (one row per game: both sides' metrics, and `llm_errors`, the count of `LLM response error` plans). It returns the rows and the run folders without a result.
+- `evaluate.py` runs `extract_results` on one or more folders and writes a Markdown report (`summary.md`). It scores each player from its own side (win 1, draw 0.5, loss 0, with a Wilson interval) and leaves mirror games out. `docs/evaluation.md` is the user guide for experiments and reading the report.
 - `extract_results.py` parses the tail of each `run.log`, so keep these formats stable:
   - the last `Game over at N step! The winner is blue|red <name>` (or `Draw!`) line
   - the `Metric.display()` table printed after it
+  - the `LLM response error` prefix of failed plans, counted anywhere in the log as `llm_errors`
   - It still scores older logs whose winner line has no side, by matching the `<blue>_vs_<red>` folder name.
 - `replay.py` (`--save_replay`) embeds the JSON of the frames and the LLM plans into one HTML template string, replacing `__REPLAY_DATA__`. It needs no display or FFmpeg. `--record_video` needs both.
 - `runs/` and `tmp/` are gitignored.

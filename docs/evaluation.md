@@ -1,0 +1,222 @@
+# Evaluating AI-vs-AI games
+
+This guide covers comparing AIs, both LLM agents and built-in bots, by playing many games and reading one report. You can compare models, agent methods, opponents and maps.
+
+## Workflow
+
+1. **Describe the experiment** in `experiments/<name>.yaml`: who plays blue, who plays red, on which maps, and how many rounds.
+2. **Check it** without playing:
+
+   ```bash
+   python -m benchmark.sweep experiments/<name>.yaml --dry_run
+   ```
+
+3. **Play it.** LLM players need their API key; see [Models](#models).
+
+   ```bash
+   python -m benchmark.sweep experiments/<name>.yaml
+   ```
+
+4. **Read the report.** At the end the sweep prints it and writes it to `runs/<name>/summary.md`, next to `results.csv` and `results.log`.
+5. **Look at single games.** Each `runs/<name>/<blue>_vs_<red>/<map>_<i>/` folder holds:
+   - `run.log`: prompts, LLM replies, actions and the result
+   - `replay.html`, if the experiment sets `save_replay: true`
+6. **Merge experiments.** You can evaluate several experiments together, e.g. an LLM run with the bot baselines:
+
+   ```bash
+   python -m benchmark.evaluate runs/<name> runs/bot_baselines --out runs/<name>/vs_baselines.md
+   ```
+
+`python -m benchmark.evaluate runs/<name>` recomputes the report at any time, e.g. while a sweep is still running or after you delete broken games. With a single folder, it writes `runs/<name>/summary.md`.
+
+## Players
+
+A player is a bot name, or `model@method` for an LLM agent, e.g. `Qwen/Qwen3-8B@few_shot`. In folder names and reports, slashes become dashes: `Qwen-Qwen3-8B@few_shot`.
+
+### Bots
+
+`AI_MAPPING` in `benchmark/utils.py`:
+
+| Bot | Strategy |
+| --- | --- |
+| `passiveAI` | Does nothing. A sanity check: any working agent should beat it. |
+| `randomAI` | Random actions, one unit at a time. |
+| `randomBiasedAI` | Random actions, biased toward attacking and harvesting. |
+| `workerRushAI` | Trains workers and attacks with them. |
+| `lightRushAI` | Builds a barracks, then attacks with light units. |
+| `coacAI` | Scripted competition bot, winner of the 2020 microRTS competition. |
+| `mayari` | Scripted competition bot, winner of the 2021 microRTS competition. |
+| `naiveMCTSAI` | NaiveMCTS: Monte Carlo tree search, not a script. |
+
+`gym_microrts/microrts_ai.py` defines more bots, and adding one to `AI_MAPPING` makes it playable. They are:
+- the partially observable rushes `POWorkerRush`, `POLightRush`, `POHeavyRush`, `PORangedRush`
+- competition bots: `mixedBot`, `rojo`, `izanagi`, `tiamat`, `droplet`, `guidedRojoA3N`
+
+### LLM methods
+
+`METHODS` in `llm_agents/methods.py`. Every method gets the game rules, the task space and the current observation.
+
+| Method | Adds to the prompt | LLM calls per plan |
+| --- | --- | --- |
+| `zero_shot` | nothing | 1 |
+| `few_shot` | example plans | 1 |
+| `zero_shot_w_tips` | strategy tips | 1 |
+| `few_shot_w_tips` | examples and tips | 1 |
+| `few_shot_w_reflect` | examples, plus tips the LLM first picks for the current situation | 2 |
+
+All methods except `zero_shot` read their examples and tips from `configs/prompts/<map>_few_shot.yaml`. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`, so on any other map use `zero_shot`. The sweep refuses an experiment that breaks this rule, before playing any game.
+
+The agent replans every `tasks_update_interval` steps, so with the defaults (`max_steps: 2000`, interval 100) a full game makes 20 plans per LLM side.
+
+### Models
+
+`make_llm` in `llm_agents/llm.py` picks the API by a substring of the model name:
+
+| Name contains | API | Key |
+| --- | --- | --- |
+| `qwen` | SiliconFlow (`SILICONFLOW_BASE_URL`) | `FLOW_API_KEY` |
+| `gpt`, `o1` | OpenAI (`OPENAI_API_BASE`) | `OPENAI_API_KEY` |
+| `deepseek` | DeepSeek | `DEEPSEEK_API_KEY` |
+| `claude`, `gemini` | api.openai-proxy.org, needs `uv sync --extra all-llm` | `OPENAI_API_KEY` |
+
+Check a key and endpoint with `python -m llm_agents.llm <model>`. The sweep checks every model's key before it starts.
+
+### Maps
+
+`MAPS` in `benchmark/utils.py`; the files are under `gym_microrts/microrts/maps/`.
+
+| Group | Maps | Each side starts with |
+| --- | --- | --- |
+| Standard | `basesWorkers4x4`, `basesWorkers8x8`, `basesWorkers16x16` | 1 base, 1 worker |
+| Multi-base | `TwoBasesWorkers8x8`, `ThreeBasesWorkers8x8`, `FourBasesWorkers8x8`, `SixBasesWorkers12x12`, `EightBasesWorkers16x16`, `EightBasesWorkers16x12` | N bases, N workers |
+| Obstacles | `basesWorkers8x8Obstacle` | 1 base, 1 worker |
+| Melee | `melee4x4light2`, `melee4x4Mixed2`, `melee8x8light4`, `melee8x8Mixed4`, `melee8x8Mixed6`, `melee12x12Mixed12`, `melee14x12Mixed18` | 2 to 18 combat units, no base |
+| Unbalanced | `base4x4` (red has no worker), `baseOneWorkerMaxResources4x4` (no red units) | not for matches |
+
+On `basesWorkers8x8Obstacle` and the multi-base maps, the grounding layer has known problems; see [Pitfalls](#fair-comparisons-and-pitfalls).
+
+## Recipes
+
+Copy one into `experiments/<name>.yaml`. The experiment's name is its file name. These keys are the same in every recipe:
+- **`rounds`:** games per blue × red × map combination
+- **`jobs`:** games played in parallel
+- **`args`:** any other flag of the single-game runners. The defaults are in `configs/configs.yaml`.
+
+**Compare methods** (one model, same opponents and map). `experiments/qwen3_8b_prompts.yaml` is a full example.
+
+```yaml
+blue: [Qwen/Qwen3-8B@zero_shot, Qwen/Qwen3-8B@few_shot, Qwen/Qwen3-8B@few_shot_w_tips, Qwen/Qwen3-8B@few_shot_w_reflect]
+red: [workerRushAI, lightRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 20
+jobs: 4
+args: {max_steps: 2000, tasks_update_interval: 100, temperature: 0.7}
+```
+
+**Compare models** (one method):
+
+```yaml
+blue: [Qwen/Qwen3-8B@few_shot, deepseek-chat@few_shot, gpt-4o@few_shot]
+red: [workerRushAI, lightRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 20
+```
+
+**Opponent ladder**, one agent against every bot, from weak to strong:
+
+```yaml
+blue: [Qwen/Qwen3-8B@few_shot]
+red: [passiveAI, randomAI, randomBiasedAI, workerRushAI, lightRushAI, naiveMCTSAI, coacAI, mayari]
+maps: [basesWorkers8x8]
+rounds: 20
+```
+
+**Map generalization.** Use `zero_shot`, the only method that runs on every map:
+
+```yaml
+blue: [Qwen/Qwen3-8B@zero_shot]
+red: [workerRushAI, coacAI]
+maps: [basesWorkers8x8, basesWorkers16x16, TwoBasesWorkers8x8, melee8x8Mixed4]
+rounds: 10
+```
+
+**LLM vs LLM.**
+- A grid with the same players on both sides plays every pairing in both seatings. It also plays the mirror games, A vs A. The report leaves those out of the player scores, but their blue/red results show the side bias.
+- To skip the mirror games, write one file with `blue: [A]`, `red: [B]` and another with `blue: [B]`, `red: [A]`, then evaluate both folders together.
+
+```yaml
+blue: [Qwen/Qwen3-8B@few_shot, deepseek-chat@few_shot]
+red: [Qwen/Qwen3-8B@few_shot, deepseek-chat@few_shot]
+maps: [basesWorkers8x8]
+rounds: 10
+```
+
+**Bot baselines.** `experiments/bot_baselines.yaml` plays every bot against every bot. It needs no API key.
+- Merge its folder with an LLM experiment (`python -m benchmark.evaluate runs/<llm_exp> runs/bot_baselines`).
+- The head-to-head table then compares the agent with the bots against the same opponents, e.g. both "Qwen3 vs coacAI" and "workerRushAI vs coacAI".
+
+## Reading the report
+
+`summary.md` (`benchmark/evaluate.py`) has five parts.
+
+**Header:**
+- the experiments and the number of games
+- how many games blue won, red won or drew. This is the side bias: a map or bot pairing that favors one side shows up here.
+- **games with LLM API errors:** the API call failed for some plans, so the agent had no tasks until its next plan and played weaker than it should. The report lists the matches affected.
+- **runs without a result:** the game crashed, was killed or is still running. These runs are listed and not counted.
+
+**Leaderboard.** Each player is scored from its own side over all its games, on either side, against any opponent and on any map:
+- a win counts 1, a draw 0.5 and a loss 0
+- score = (wins + draws / 2) / games
+- **95% CI:** the 95% Wilson interval of the score, i.e. how much the score could move with more games. If two players' intervals overlap a lot, you can't tell them apart yet.
+- **Mirror games**, a player against itself, are left out.
+
+**Head to head.** Each cell is the row player's score against the column player, with the number of games. It's empty when the two never met. Read this table, not the leaderboard, when players had different opponents.
+
+**By map.** Each player's score on each map. It appears only when there is more than one map.
+
+**Game statistics.** The means per game for the player's own side:
+
+| Column | Meaning |
+| --- | --- |
+| `end_step` | step the game ended. A game that reached `max_steps` ends at `max_steps - 1` and is a draw. |
+| `unit_production` | units and buildings the side made |
+| `unit_kills` / `unit_losses` | enemy units destroyed / own units lost |
+| `damage_dealt` / `damage_taken` | HP the enemy lost / HP the side lost; a destroyed unit's remaining HP counts too |
+| `resources_spent` | cost of what was made: worker 1, light, heavy and ranged 2, barracks 5, base 10 |
+| `resources_harvested` | resources at the end + spent − resources at the start |
+
+**`results.csv`** has one row per game, for your own analysis (pandas, a spreadsheet):
+- `experiment`, `match`, `blue`, `red`, `map`, `round`
+- `winner` (blue / red / draw), `point` (+1 / −1 / 0 from blue's side)
+- `end_step`, `llm_errors` (plans whose LLM call failed)
+- `blue_*` and `red_*`, the statistics above for each side
+
+**`results.log`** is the older text report: the points of each match from blue's side, and the final statistics of each game.
+
+## Fair comparisons and pitfalls
+
+- **Compare like with like.** A score depends on the opponents and maps. Inside one experiment, every blue player meets the same reds on the same maps the same number of times. Across merged experiments that may not hold, so use the head-to-head table.
+- **Play enough games.**
+  - For a score near 0.5, the 95% interval is about ±0.33 with 5 games, ±0.20 with 20 and ±0.10 with 100.
+  - Plan for 20 or more games per pairing before calling one method better than another.
+  - Some bot pairings may play the same game every round; more rounds add nothing there.
+- **Sides.** Against a bot, the LLM always plays blue, because the environment only lets Python control blue against a bot. Bot vs bot and LLM vs LLM can be played in both seatings: list the players on both sides and check the side bias in the header.
+- **Draws.** Draws mostly come from reaching `max_steps`. If many games are draws, raise `max_steps` instead of reading the draws as skill.
+- **API errors.** Games with `llm_errors > 0` measure the API, not the agent.
+  - If the provider rate-limits, lower `jobs`.
+  - To redo the affected games, delete their run folders and replay them with the single-game runner and `--exp <name>`. The sweep's `--dry_run` prints the exact commands.
+- **Reruns add rounds.** Running an experiment again adds games to the same folder.
+  - When you change settings (`max_steps`, the interval, temperature, a prompt), use a new file name, so the folder holds one setting.
+  - Each run's `configs.yaml` records its arguments.
+- **Prompts.** Editing `configs/prompts/*.yaml` or `llm_agents/prompts.py` changes the benchmark. Results from before and after are not comparable.
+- **Known grounding problems.** These hurt LLM players only.
+  - On `basesWorkers8x8Obstacle` the walls are not in the observation text.
+  - On multi-base maps, a worker carrying resources can get stuck or go to the wrong base.
+
+## Extending
+
+- **A bot:** add its function from `gym_microrts/microrts_ai.py` to `AI_MAPPING` in `benchmark/utils.py`. A bot from a new jar also needs the jar in `gym_microrts/microrts/lib/bots/` and a function in `microrts_ai.py`.
+- **A method:** write a class with `run(obs_text) -> reply` in `llm_agents/methods.py` and add it to `METHODS`; see the module's docstring for the contract. It is then a valid `--blue_method` and can be used in experiments.
+- **A map:** put the map XML under `gym_microrts/microrts/maps/` and add it to `MAPS`. For methods other than `zero_shot`, also write `configs/prompts/<map>_few_shot.yaml` with `EXAMPLES` and `TIPS`.
+- **A model provider:** add a branch to `make_llm` in `llm_agents/llm.py`.
