@@ -210,28 +210,36 @@ class GPT(LLM):
 
 class Qwen(LLM):
     def __init__(self, engine, temperature, max_tokens) -> None:
-        from openai import OpenAI
-        import os
-
-        if engine == "Qwen1.5-72B-Chat":
+        if engine == "Qwen1.5-72B-Chat" and os.getenv("QWEN_BASE"):
             self.client = OpenAI(base_url=os.getenv("QWEN_BASE"), api_key="XXX")
-        elif engine == "Qwen2-72B-Instruct":
+        elif engine == "Qwen2-72B-Instruct" and os.getenv("QWEN2_BASE"):
             self.client = OpenAI(
                 base_url=os.getenv("QWEN2_BASE"), api_key=os.getenv("QWEN2_KEY")
             )
         else:
-            raise ValueError("Error: wrong engine name")
+            self.client = OpenAI(
+                base_url=os.getenv(
+                    "SILICONFLOW_BASE_URL", "https://api.siliconflow.cn/v1"
+                ),
+                api_key=os.getenv("FLOW_API_KEY") or os.getenv("QWEN2_KEY"),
+                timeout=30.0,
+                max_retries=2,
+            )
         self.engine = engine
         self.temperature = temperature
         self.max_tokens = max_tokens
 
     def __call__(self, prompt) -> str:
         super().__call__(prompt)
-        response = self.client.chat.completions.create(
-            model=self.engine,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=self.temperature,
-        )
+        kwargs = {
+            "model": self.engine,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+        }
+        if "qwen3" in self.engine.lower():
+            kwargs["extra_body"] = {"enable_thinking": False}
+        response = self.client.chat.completions.create(**kwargs)
         return response.choices[0].message.content
 
     def is_excessive_token(self, prompt) -> bool:
@@ -275,5 +283,5 @@ class DeepSeek(LLM):
 
 
 if __name__ == "__main__":
-    llm_agent = LLMAgent("Qwen2-72B-Instruct", 1, 1024, None, None)
+    llm_agent = LLMAgent("Qwen/Qwen3-8B", 0.7, 256, None, None)
     print(llm_agent.llm("who are you"))

@@ -36,10 +36,11 @@ AI_MAPPING = {
 # ====================
 def get_run_log_dir(args, engine, map_path):
     """Get the directory to save the run logs."""
+    safe_engine = engine.replace("/", "-")
     run_dir = (
-        f"runs_{engine}_vs_rule/"
+        f"runs_{safe_engine}_vs_rule/"
         if args.red in AI_MAPPING
-        else f"runs_rule_vs_{engine}/"
+        else f"runs_rule_vs_{safe_engine}/"
     )
     blue = args.blue if args.blue in AI_MAPPING else args.blue_prompt
     red = args.red if args.red in AI_MAPPING else args.red_prompt

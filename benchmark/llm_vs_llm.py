@@ -24,8 +24,10 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 # ====================
 def get_run_log_dir(args, map_path):
     """Get the directory to save the run logs."""
+    safe_blue = args.blue.replace("/", "-")
+    safe_red = args.red.replace("/", "-")
     run_dir = "runs_llm_vs_llm/"
-    run_dir += f"{args.blue}_vs_{args.red}/"
+    run_dir += f"{safe_blue}_vs_{safe_red}/"
     run_dir += map_path.split("maps/")[-1].split(".xml")[0].replace("/", "-")
     for i in range(1, int(1e9)):
         if not os.path.exists(f"{run_dir}_{i}"):
