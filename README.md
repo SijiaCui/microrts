@@ -152,7 +152,7 @@ bash benchmark/run.sh
 - The LLM asks for a new plan every `--tasks_update_interval` steps (default 100). If its reply has no usable task list, its units get no new tasks until the next plan.
 - A game ends when one side is destroyed or after `--max_steps` steps (a draw).
 
-Each game writes `runs_<...>/<blue>_vs_<red>/<map>_<i>/`, with `configs.yaml` (the arguments) and `run.log` (prompts, LLM replies, per-step unit actions, the winner and the game statistics). Add `--record_video` to also save a video of the game (needs a display and FFmpeg).
+Each game writes `runs_<...>/<blue>_vs_<red>/<map>_<i>/`, with `configs.yaml` (the arguments) and `run.log` (prompts, LLM replies, per-step unit actions, the winner and the game statistics). Add `--save_replay` to save a self-contained browser-viewable `replay.html` (synced with LLM plans, works on macOS without a display or FFmpeg). Add `--record_video` to also save a video of the game (needs a display and FFmpeg).
 
 ## 📊 Evaluate
 

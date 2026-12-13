@@ -63,10 +63,11 @@ def load_args():
     parser.add_argument("--blue_prompt", type=str, default=config["blue_prompt"])
     parser.add_argument("--red_prompt", type=str, default=config["red_prompt"])
 
-    # video recorder parameters
+    # video / replay parameters
     parser.add_argument("--record_video", action="store_true")
     parser.add_argument("--video_fps", type=int, default=int(config["video_fps"]))
     parser.add_argument("--video_length", type=int, default=int(config["video_length"]))
+    parser.add_argument("--save_replay", action="store_true")
 
     # other parameters
     parser.add_argument("--debug", action="store_true")

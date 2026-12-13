@@ -11,6 +11,7 @@ from llm_interface import (
     switch_fight_for,
 )
 from benchmark.utils import CHOSEN_MAPS, load_args
+from benchmark.replay import ReplayRecorder
 from llm_agents import LLMAgent
 from benchmark.metric import Metric
 from gym_microrts import microrts_ai
@@ -128,6 +129,14 @@ def main():
     situation = None
     old_obs = obs_dict
     metric = Metric(obs_dict)
+    replay = (
+        ReplayRecorder(f"{args.blue} ({args.blue_prompt})", args.red, map_path)
+        if args.save_replay
+        else None
+    )
+    if replay:
+        replay.record_step(0, obs_dict)
+    winner = "draw"
 
     # ====================
     #        Gaming
@@ -144,6 +153,8 @@ def main():
                 tasks = []
             situation, _ = update_situation(situation, obs_dict)
             tasks = check_task(tasks, obs_dict, situation)
+            if replay:
+                replay.record_llm(i, fight_for, response, tasks)
         else:
             tasks, situation = update_tasks(tasks, situation, obs_dict)
         action_vectors = script_mapping(env, tasks, obs_dict)
@@ -152,11 +163,20 @@ def main():
         obs_text, obs_dict = obs_2_text(obs[0])
         metric.update(obs_dict, old_obs)
         old_obs = obs_dict
+        if replay:
+            replay.record_step(i + 1, obs_dict)
 
         if done[0]:
+            winner = (
+                f"{args.blue} ({args.blue_prompt})"
+                if reward[0] > 0
+                else (args.red if reward[0] < 0 else "draw")
+            )
             end_game(env, reward, args, i)
             break
 
+    if replay:
+        replay.save(run_dir, winner=winner)
     metric.display(obs_dict)
     log_file.close()
 

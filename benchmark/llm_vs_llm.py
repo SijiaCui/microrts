@@ -11,6 +11,7 @@ from llm_interface import (
     switch_fight_for,
 )
 from benchmark.utils import CHOSEN_MAPS, load_args
+from benchmark.replay import ReplayRecorder
 from llm_agents import LLMAgent
 from benchmark.metric import Metric
 from gym_microrts.envs.plap_vec_env import MicroRTSGridModePLAPVecEnv
@@ -114,6 +115,18 @@ def main():
     situation = None
     metric = Metric(obs_dict["blue"])
     old_obs = obs_dict["blue"]
+    replay = (
+        ReplayRecorder(
+            f"{args.blue} ({args.blue_prompt})",
+            f"{args.red} ({args.red_prompt})",
+            map_path,
+        )
+        if args.save_replay
+        else None
+    )
+    if replay:
+        replay.record_step(0, obs_dict["blue"])
+    winner = "draw"
 
     # ====================
     #        Playing
@@ -132,6 +145,8 @@ def main():
                     print(f"Failed to parse tasks from LLM's response: {e!r}")
                     tasks[side] = []
                 tasks[side] = check_task(tasks[side], obs_dict[side], situation)
+                if replay:
+                    replay.record_llm(i, side, response, tasks[side])
         else:
             for side in sides:
                 switch_fight_for(side)
@@ -153,11 +168,20 @@ def main():
         # Because it is perfect information, the metric already includes both sides
         metric.update(obs_dict["blue"], old_obs)
         old_obs = obs_dict["blue"]
+        if replay:
+            replay.record_step(i + 1, obs_dict["blue"])
 
         if done[0]:
+            winner = (
+                f"blue {args.blue} ({args.blue_prompt})"
+                if reward[0] > 0
+                else (f"red {args.red} ({args.red_prompt})" if reward[0] < 0 else "draw")
+            )
             end_game(env, reward, args, i)
             break
 
+    if replay:
+        replay.save(run_dir, winner=winner)
     metric.display(obs_dict["blue"])
     log_file.close()
 

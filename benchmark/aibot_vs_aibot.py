@@ -3,6 +3,7 @@ import os
 import yaml
 import numpy as np
 from benchmark.utils import load_args, CHOSEN_MAPS
+from benchmark.replay import ReplayRecorder
 from llm_interface import obs_2_text
 from benchmark.metric import Metric
 from gym_microrts import microrts_ai
@@ -97,6 +98,10 @@ def main():
     obs_text, obs_dict = obs_2_text(obs[0])
     old_obs = obs_dict
     metric = Metric(obs_dict)
+    replay = ReplayRecorder(args.blue, args.red, map_path) if args.save_replay else None
+    if replay:
+        replay.record_step(0, obs_dict)
+    winner = "draw"
 
     # ====================
     #        Gaming
@@ -108,11 +113,16 @@ def main():
         obs_text, obs_dict = obs_2_text(obs[0])
         metric.update(obs_dict, old_obs)
         old_obs = obs_dict
+        if replay:
+            replay.record_step(i + 1, obs_dict)
 
         if done[0]:
+            winner = f"blue {args.blue}" if reward[0] > 0 else (f"red {args.red}" if reward[0] < 0 else "draw")
             end_game(env, reward, args, i)
             break
 
+    if replay:
+        replay.save(run_dir, winner=winner)
     metric.display(obs_dict)
     log_file.close()
 
