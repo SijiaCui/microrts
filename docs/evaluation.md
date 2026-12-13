@@ -20,7 +20,7 @@ This guide covers comparing AIs, both LLM agents and built-in bots, by playing m
 4. **Read the report.** At the end the sweep prints it and writes it to `runs/<name>/summary.md`, next to `results.csv` and `results.log`.
 5. **Look at single games.** Each `runs/<name>/<blue>_vs_<red>/<map>_<i>/` folder holds:
    - `run.log`: prompts, LLM replies, actions and the result
-   - `replay.html`, if the experiment sets `save_replay: true`
+   - `replay.html`, saved by default (set `save_replay: false` to disable)
 6. **Merge experiments.** You can evaluate several experiments together, e.g. an LLM run with the bot baselines:
 
    ```bash
@@ -100,7 +100,8 @@ On `basesWorkers8x8Obstacle` and the multi-base maps, the grounding layer has kn
 Copy one into `experiments/<name>.yaml`. The experiment's name is its file name. These keys are the same in every recipe:
 - **`rounds`:** games per blue × red × map combination
 - **`jobs`:** games played in parallel
-- **`args`:** any other flag of the single-game runners. The defaults are in `configs/configs.yaml`.
+- **`args`:** any other flag of the single-game runners. The defaults are in `configs/configs.yaml`. `true` passes `--<flag>`, `false` passes `--no-<flag>`.
+- **`map_args`** (optional): per-map overrides of `args`, e.g. `{basesWorkers16x16: {max_steps: 4000}}`. `experiments/bot_baselines.yaml` uses it.
 
 **Compare methods** (one model, same opponents and map). `experiments/qwen3_8b_prompts.yaml` is a full example.
 

@@ -146,7 +146,7 @@ python -m llm_agents.llm Qwen/Qwen3-8B
 
   | Model name contains | API settings |
   | --- | --- |
-  | `qwen` | [SiliconFlow](https://siliconflow.cn): `FLOW_API_KEY` (or `QWEN2_KEY`), `SILICONFLOW_BASE_URL` (optional). Qwen3 models run with thinking off. `Qwen2-72B-Instruct` uses `QWEN2_BASE`, `QWEN2_KEY` instead when `QWEN2_BASE` is set |
+  | `qwen` | [SiliconFlow](https://siliconflow.cn): `FLOW_API_KEY` (or `QWEN2_KEY`), `SILICONFLOW_BASE_URL` (optional). Qwen3 models run with thinking off; append `+think` (or `+think<budget>`, default 1024 tokens) to turn it on, e.g. `Qwen/Qwen3-8B+think`. `Qwen2-72B-Instruct` uses `QWEN2_BASE`, `QWEN2_KEY` instead when `QWEN2_BASE` is set |
   | `gpt`, `o1` | `OPENAI_API_KEY`, `OPENAI_API_BASE` |
   | `deepseek` | `DEEPSEEK_API_KEY` |
   | `claude`, `gemini` | `OPENAI_API_KEY`, sent through `api.openai-proxy.org` (needs `uv sync --extra all-llm`) |
@@ -156,7 +156,7 @@ python -m llm_agents.llm Qwen/Qwen3-8B
 - The LLM asks for a new plan every `--tasks_update_interval` steps (default 100). If the API call fails or the reply has no usable task list, its units get no new tasks until the next plan; the error is in `run.log`.
 - A game ends when one side is destroyed or after `--max_steps` steps (a draw).
 
-Each game writes a new folder `runs/<exp>/<blue>_vs_<red>/<map>_<i>/` and prints its path; `--exp` defaults to `adhoc`. Players are named by their bot name or `model@method`, with slashes turned into dashes, e.g. `runs/adhoc/Qwen-Qwen3-8B@zero_shot_vs_coacAI/basesWorkers8x8_1/`. The folder holds `configs.yaml` (the arguments) and `run.log` (prompts, LLM replies, per-step unit actions, the winner and the game statistics). Add `--save_replay` to save a self-contained browser-viewable `replay.html` (synced with LLM plans, works on macOS without a display or FFmpeg). Add `--record_video` to also save a video of the game (needs a display, FFmpeg and `uv sync --extra video`).
+Each game writes a new folder `runs/<exp>/<blue>_vs_<red>/<map>_<i>/` and prints its path; `--exp` defaults to `adhoc`. Players are named by their bot name or `model@method`, with slashes turned into dashes, e.g. `runs/adhoc/Qwen-Qwen3-8B@zero_shot_vs_coacAI/basesWorkers8x8_1/`. The folder holds `configs.yaml` (the arguments), `run.log` (prompts, LLM replies, per-step unit actions, the winner and the game statistics), and by default a self-contained browser-viewable `replay.html` (synced with LLM plans, works on macOS without a display or FFmpeg; pass `--no-save_replay` or `save_replay: false` to skip it). Add `--record_video` to also save a video of the game (needs a display, FFmpeg and `uv sync --extra video`).
 
 ## 🧪 Experiments
 
@@ -171,9 +171,11 @@ red: [workerRushAI, coacAI]
 maps: [basesWorkers8x8, basesWorkers16x16]
 rounds: 5                     # games per combination
 jobs: 4                       # games run in parallel
-args:                         # any other runner flags
+args:                         # any other runner flags; false becomes --no-<flag>
   max_steps: 2000
-  save_replay: true
+map_args:                     # per-map overrides of args
+  basesWorkers16x16:
+    max_steps: 4000
 ```
 
 ```bash

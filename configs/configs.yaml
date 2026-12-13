@@ -10,4 +10,5 @@ llm_engine_temperature: 0.7
 llm_engine_max_tokens: 256
 video_fps: 10
 video_length: 2000
+save_replay: true
 exp: adhoc  # games go to runs/<exp>/

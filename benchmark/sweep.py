@@ -44,12 +44,14 @@ def runner(blue: str, red: str) -> str:
 
 
 def arg_flags(args: dict) -> list:
-    """{"max_steps": 500, "save_replay": True} -> ["--max_steps", "500", "--save_replay"]"""
+    """{"max_steps": 500, "save_replay": False} -> ["--max_steps", "500", "--no-save_replay"]"""
     flags = []
     for key, value in args.items():
         if value is True:
             flags.append(f"--{key}")
-        elif value is not False:
+        elif value is False:
+            flags.append(f"--no-{key}")
+        else:
             flags += [f"--{key}", str(value)]
     return flags
 
@@ -59,15 +61,21 @@ def make_games(config: dict, exp: str) -> list:
     unknown = [m for m in config["maps"] if m not in MAPS]
     if unknown:
         raise ValueError(f"unknown maps {unknown}; see MAPS in benchmark/utils.py")
+    base_args = config.get("args", {})
+    map_args = config.get("map_args", {})
+    unknown_map_args = [m for m in map_args if m not in MAPS]
+    if unknown_map_args:
+        raise ValueError(f"unknown maps in map_args {unknown_map_args}; see MAPS in benchmark/utils.py")
     games = []
     for blue in config["blue"]:
         for red in config["red"]:
             for map_name in config["maps"]:
+                merged_args = {**base_args, **map_args.get(map_name, {})}
                 command = [
                     sys.executable, "-m", f"benchmark.{runner(blue, red)}",
                     "--exp", exp, "--map", map_name,
                     *player_flags("blue", blue), *player_flags("red", red),
-                    *arg_flags(config.get("args", {})),
+                    *arg_flags(merged_args),
                 ]
                 games += [(f"{blue} vs {red} on {map_name}", command)] * config.get("rounds", 1)
     return games

@@ -19,7 +19,7 @@ Always run scripts as modules from the repo root (`python -m benchmark.<script>`
 # Quick smoke test, no API key needed
 python -m benchmark.aibot_vs_aibot --blue coacAI --red workerRushAI --map basesWorkers8x8 --max_steps 300
 
-python -m benchmark.llm_vs_aibot --blue Qwen/Qwen3-8B --blue_method zero_shot --red coacAI --map basesWorkers8x8 [--save_replay]
+python -m benchmark.llm_vs_aibot --blue Qwen/Qwen3-8B --blue_method zero_shot --red coacAI --map basesWorkers8x8 [--no-save_replay]
 python -m benchmark.llm_vs_llm --blue <model> --blue_method zero_shot --red <model> --red_method few_shot
 python -m benchmark.sweep experiments/<name>.yaml [--dry_run]   # an experiment: many games, in parallel
 python -m benchmark.evaluate runs/<exp> [runs/<exp2> ...]       # report: leaderboard, head to head, by map (summary.md)
@@ -78,7 +78,7 @@ env.step(np.array(actions_of_all_llm_sides))
 
 - **Methods** (`methods.py`): `METHODS` maps a method name to a class built as `Method(llm, map_name, method)` with `run(obs_text) -> reply`. One agent plays the whole game, so a method can keep memory in `self`. `PromptAgent` makes one call per plan with the method's template; `ReflectAgent` overrides `choose_tips` to ask the LLM for tips first. To add a method, add a class and register it in `METHODS`; the CLI choices and the sweep pick it up from there.
 - **Clients** (`llm.py`): `make_llm` picks a client by substring of the model name, checked in order:
-  - `qwen` goes to SiliconFlow, keyed by `FLOW_API_KEY`. `Qwen2-72B-Instruct` uses `QWEN2_BASE` instead when that is set. Qwen3 models are sent `enable_thinking=False`.
+  - `qwen` goes to SiliconFlow, keyed by `FLOW_API_KEY`. `Qwen2-72B-Instruct` uses `QWEN2_BASE` instead when that is set. Qwen3 models default to `enable_thinking=False`; append `+think` (or `+think<budget>`, default 1024) to enable thinking with `max_tokens >= budget + 1024` and `timeout=120s`.
   - `gpt` / `o1` use `OPENAI_API_BASE` / `OPENAI_API_KEY`.
   - `deepseek` uses `DEEPSEEK_API_KEY`.
   - `claude` / `gemini` go through `api.openai-proxy.org` with `OPENAI_API_KEY` and need the `all-llm` extra.
@@ -94,7 +94,7 @@ env.step(np.array(actions_of_all_llm_sides))
 
 - A player is named by its bot name or `model@method` (`player_label`). `make_run_dir` creates `runs/<exp>/<blue>_vs_<red>/<map>_<i>/` with `configs.yaml`, numbering `<i>` safely when games run in parallel. Slashes in model names become dashes. `--exp` defaults to `adhoc`.
 - `run_game` redirects stdout to `run.log` in that folder, so any `print` inside the game goes to the log, not the terminal. At the end it prints `<winner> | <run_dir>` to the terminal.
-- `sweep.py` plays an experiment YAML from `experiments/`. Every blue × red × map combination is played `rounds` times, with `jobs` games in parallel. Each game is a subprocess, because there is one JVM per process. The pair decides the runner (bot vs bot, LLM vs bot, or LLM vs LLM); an AI bot can't play blue against an LLM. Names, API keys and few-shot files are checked before any game starts, by building each LLM player's agent on each map. The experiment's name is its file name, and its games go to `runs/<name>/`. At the end the sweep runs `evaluate` there.
+- `sweep.py` plays an experiment YAML from `experiments/`. Every blue × red × map combination is played `rounds` times, with `jobs` games in parallel. `args` become runner flags (`false` → `--no-<flag>`), and `map_args` overrides them per map. Each game is a subprocess, because there is one JVM per process. The pair decides the runner (bot vs bot, LLM vs bot, or LLM vs LLM); an AI bot can't play blue against an LLM. Names, API keys and few-shot files are checked before any game starts, by building each LLM player's agent on each map. The experiment's name is its file name, and its games go to `runs/<name>/`. At the end the sweep runs `evaluate` there.
 - `extract_results.py` writes `results.log` and `results.csv` (one row per game: both sides' metrics, and `llm_errors`, the count of `LLM response error` plans). It returns the rows and the run folders without a result.
 - `evaluate.py` runs `extract_results` on one or more folders and writes a Markdown report (`summary.md`). It scores each player from its own side (win 1, draw 0.5, loss 0, with a Wilson interval) and leaves mirror games out. `docs/evaluation.md` is the user guide for experiments and reading the report.
 - `extract_results.py` parses the tail of each `run.log`, so keep these formats stable:
@@ -102,5 +102,5 @@ env.step(np.array(actions_of_all_llm_sides))
   - the `Metric.display()` table printed after it
   - the `LLM response error` prefix of failed plans, counted anywhere in the log as `llm_errors`
   - It still scores older logs whose winner line has no side, by matching the `<blue>_vs_<red>` folder name.
-- `replay.py` (`--save_replay`) embeds the JSON of the frames and the LLM plans into one HTML template string, replacing `__REPLAY_DATA__`. It needs no display or FFmpeg. `--record_video` needs both.
+- `replay.py` (`--save_replay`, enabled by default in `configs/configs.yaml`; disable with `--no-save_replay`) embeds the JSON of the frames and the LLM plans into one HTML template string, replacing `__REPLAY_DATA__`. It needs no display or FFmpeg. `--record_video` needs both.
 - `runs/` and `tmp/` are gitignored.

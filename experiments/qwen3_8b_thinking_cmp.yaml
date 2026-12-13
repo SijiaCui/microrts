@@ -1,0 +1,26 @@
+# Qwen3-8B (no-thinking vs thinking) with each single-call prompt method against 5 core AI bots.
+# Run: python -m benchmark.sweep experiments/qwen3_8b_thinking_cmp.yaml  (needs FLOW_API_KEY)
+# Results: runs/qwen3_8b_thinking_cmp/summary.md, results.csv, results.log
+
+blue:
+  # No-thinking (enable_thinking: False, max_tokens: 256)
+  - Qwen/Qwen3-8B@zero_shot
+  - Qwen/Qwen3-8B@zero_shot_w_tips
+  - Qwen/Qwen3-8B@few_shot
+  - Qwen/Qwen3-8B@few_shot_w_tips
+  # Thinking (enable_thinking: True, thinking_budget: 1024, max_tokens: 2048)
+  - Qwen/Qwen3-8B+think@zero_shot
+  - Qwen/Qwen3-8B+think@zero_shot_w_tips
+  - Qwen/Qwen3-8B+think@few_shot
+  - Qwen/Qwen3-8B+think@few_shot_w_tips
+
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 5
+jobs: 4
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256

@@ -91,10 +91,14 @@ def load_args():
     parser.add_argument("--max_tokens", type=int, default=int(config["llm_engine_max_tokens"]))
 
     # video / replay parameters
-    parser.add_argument("--record_video", action="store_true")
+    parser.add_argument("--record_video", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--video_fps", type=int, default=int(config["video_fps"]))
     parser.add_argument("--video_length", type=int, default=int(config["video_length"]))
-    parser.add_argument("--save_replay", action="store_true")
+    parser.add_argument(
+        "--save_replay",
+        action=argparse.BooleanOptionalAction,
+        default=bool(config.get("save_replay", True)),
+    )
 
     # output: runs/<exp>/
     parser.add_argument("--exp", type=str, default=config["exp"])
@@ -163,11 +167,19 @@ def run_game(env, agents: dict, args, run_dir: str, blue: str, red: str, map_pat
                         response = agent.run(obs_text)
                     except Exception as e:  # the game goes on without new tasks
                         response = f"LLM response error: {e!r}"
+                        reasoning = ""
+                    else:
+                        reasoning = getattr(getattr(agent, "llm", None), "last_reasoning", "")
                     print(response)
                     situation[side], _ = update_situation(situation[side], side_obs)
                     tasks[side] = check_task(parse_task(response), side_obs, situation[side])
                     if replay:
-                        replay.record_llm(step, side, response, tasks[side])
+                        replay_reply = (
+                            f"<think>\n{reasoning}\n</think>\n\n{response}"
+                            if reasoning
+                            else response
+                        )
+                        replay.record_llm(step, side, replay_reply, tasks[side])
                 else:  # drop finished tasks
                     tasks[side], situation[side] = update_tasks(
                         tasks[side], situation[side], side_obs
