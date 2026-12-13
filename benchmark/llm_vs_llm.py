@@ -1,19 +1,18 @@
-"""LLM (blue) vs LLM (red), e.g. --blue gpt-4o --blue_prompt zero_shot --red deepseek-chat --red_prompt few_shot"""
+"""LLM (blue) vs LLM (red), e.g. --blue gpt-4o --blue_method zero_shot --red deepseek-chat --red_method few_shot"""
 import numpy as np
 
-from benchmark.utils import CHOSEN_MAPS, load_args, make_run_dir, run_game
+from benchmark.utils import MAPS, load_args, make_run_dir, player_label, run_game
 from gym_microrts.envs.plap_vec_env import MicroRTSGridModePLAPVecEnv
-from llm_agents import LLMAgent
+from llm_agents import make_agent
 
 
 def main():
     args = load_args()
-    map_path = CHOSEN_MAPS[args.map_index]
-    map_name = map_path.split("/")[-1].split(".xml")[0]
+    map_path = MAPS[args.map]
 
     agents = {
-        "blue": LLMAgent(args.blue, args.temperature, args.max_tokens, map_name, args.blue_prompt),
-        "red": LLMAgent(args.red, args.temperature, args.max_tokens, map_name, args.red_prompt),
+        "blue": make_agent(args.blue, args.blue_method, args.temperature, args.max_tokens, args.map),
+        "red": make_agent(args.red, args.red_method, args.temperature, args.max_tokens, args.map),
     }
     env = MicroRTSGridModePLAPVecEnv(
         num_selfplay_envs=2,
@@ -22,10 +21,9 @@ def main():
         map_paths=[map_path],
         reward_weight=np.array([10, 0, 0, 0, 0, 0]),
     )
-    blue = f"{args.blue} ({args.blue_prompt})"
-    red = f"{args.red} ({args.red_prompt})"
-    match = f"{args.blue}-{args.blue_prompt}_vs_{args.red}-{args.red_prompt}"
-    run_dir = make_run_dir(args, "runs_llm_vs_llm", match, map_path)
+    blue = player_label(args.blue, args.blue_method)
+    red = player_label(args.red, args.red_method)
+    run_dir = make_run_dir(args, blue, red)
     run_game(env, agents, args, run_dir, blue, red, map_path)
 
 

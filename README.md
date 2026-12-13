@@ -124,28 +124,25 @@ For LLM vs LLM, use `num_selfplay_envs=2, num_bot_envs=0`, call `switch_fight_fo
 
 ## 🏁 Run Matches
 
-Run the scripts from the repository root. Defaults come from `configs/configs.yaml`, and `--map_index` picks a map from `CHOSEN_MAPS` in `benchmark/utils.py` (e.g. `3` is `basesWorkers8x8`, `4` is `basesWorkers16x16`).
+Run the scripts from the repository root. Defaults come from `configs/configs.yaml`, and `--map` takes a map name from `MAPS` in `benchmark/utils.py` (e.g. `basesWorkers8x8`, `basesWorkers16x16`).
 
 ```bash
 # AI bot vs AI bot
-python -m benchmark.aibot_vs_aibot --blue coacAI --red workerRushAI --map_index 3
+python -m benchmark.aibot_vs_aibot --blue coacAI --red workerRushAI --map basesWorkers8x8
 
 # LLM (blue) vs AI bot (red)
-python -m benchmark.llm_vs_aibot --blue Qwen/Qwen3-8B --blue_prompt zero_shot --red coacAI --map_index 3
+python -m benchmark.llm_vs_aibot --blue Qwen/Qwen3-8B --blue_method zero_shot --red coacAI --map basesWorkers8x8
 
 # LLM vs LLM
-python -m benchmark.llm_vs_llm --blue gpt-4o --blue_prompt zero_shot --red deepseek-chat --red_prompt zero_shot --map_index 3
-
-# Batch runs (edit the model and opponent lists first)
-bash benchmark/run.sh
+python -m benchmark.llm_vs_llm --blue gpt-4o --blue_method zero_shot --red deepseek-chat --red_method few_shot --map basesWorkers8x8
 
 # Check an API key and endpoint
-python -m llm_agents.llm_agent Qwen/Qwen3-8B
+python -m llm_agents.llm Qwen/Qwen3-8B
 ```
 
 - **AI bots**: `randomBiasedAI`, `randomAI`, `passiveAI`, `workerRushAI`, `lightRushAI`, `coacAI`, `naiveMCTSAI`, `mayari`.
-- **Prompts**: `zero_shot`, `few_shot`, `zero_shot_w_tips`, `few_shot_w_tips`, `few_shot_w_reflect`. All but `zero_shot` read `configs/prompts/<map>_few_shot.yaml`, which exists for `basesWorkers8x8` and `basesWorkers16x16`.
-- **LLMs**: the model name picks the client in `llm_agents/llm_agent.py`:
+- **Methods** (`llm_agents/methods.py`): `zero_shot`, `few_shot`, `zero_shot_w_tips`, `few_shot_w_tips`, `few_shot_w_reflect`. All but `zero_shot` read `configs/prompts/<map>_few_shot.yaml`, which exists for `basesWorkers8x8` and `basesWorkers16x16`.
+- **LLMs**: the model name picks the client in `llm_agents/llm.py`. A missing key stops the run before the game starts:
 
   | Model name contains | API settings |
   | --- | --- |
@@ -159,18 +156,48 @@ python -m llm_agents.llm_agent Qwen/Qwen3-8B
 - The LLM asks for a new plan every `--tasks_update_interval` steps (default 100). If the API call fails or the reply has no usable task list, its units get no new tasks until the next plan; the error is in `run.log`.
 - A game ends when one side is destroyed or after `--max_steps` steps (a draw).
 
-Each game writes a new folder and prints its path: `runs_rule_vs_rule/<blue>_vs_<red>/`, `runs_<model>_vs_rule/<prompt>_vs_<bot>/` or `runs_llm_vs_llm/<blue>-<prompt>_vs_<red>-<prompt>/`, then `<map>_<i>/`, with `configs.yaml` (the arguments) and `run.log` (prompts, LLM replies, per-step unit actions, the winner and the game statistics). Add `--save_replay` to save a self-contained browser-viewable `replay.html` (synced with LLM plans, works on macOS without a display or FFmpeg). Add `--record_video` to also save a video of the game (needs a display and FFmpeg).
+Each game writes a new folder `runs/<exp>/<blue>_vs_<red>/<map>_<i>/` and prints its path; `--exp` defaults to `adhoc`. Players are named by their bot name or `model@method`, with slashes turned into dashes, e.g. `runs/adhoc/Qwen-Qwen3-8B@zero_shot_vs_coacAI/basesWorkers8x8_1/`. The folder holds `configs.yaml` (the arguments) and `run.log` (prompts, LLM replies, per-step unit actions, the winner and the game statistics). Add `--save_replay` to save a self-contained browser-viewable `replay.html` (synced with LLM plans, works on macOS without a display or FFmpeg). Add `--record_video` to also save a video of the game (needs a display, FFmpeg and `uv sync --extra video`).
+
+## 🧪 Experiments
+
+An experiment is a YAML file in `experiments/`. Every blue × red × map combination is played `rounds` times:
+
+```yaml
+# experiments/<name>.yaml, e.g. experiments/qwen3_8b_prompts.yaml
+blue:                         # players: an AI bot, or model@method
+  - Qwen/Qwen3-8B@zero_shot
+  - Qwen/Qwen3-8B@few_shot
+red: [workerRushAI, coacAI]
+maps: [basesWorkers8x8, basesWorkers16x16]
+rounds: 5                     # games per combination
+jobs: 4                       # games run in parallel
+args:                         # any other runner flags
+  max_steps: 2000
+  save_replay: true
+```
+
+```bash
+python -m benchmark.sweep experiments/qwen3_8b_prompts.yaml --dry_run  # list the games
+python -m benchmark.sweep experiments/qwen3_8b_prompts.yaml            # play them
+```
+
+- Each pair is played by its runner: bot vs bot, LLM vs bot or LLM vs LLM. An AI bot can't play blue against an LLM.
+- Maps, methods, bots and API keys are checked before any game starts.
+- Games go to `runs/<experiment>/` (the file name without `.yaml`), and `results.log` and `results.csv` are written there at the end. Running an experiment again adds rounds.
+- `experiments/bot_baselines.yaml` plays every AI bot against every AI bot.
+- To add a method, write a class with `run(obs_text) -> reply` in `llm_agents/methods.py` and add it to `METHODS`.
 
 ## 📊 Evaluate
 
 ```bash
-python -m benchmark.extract_results runs_gpt-4o_vs_rule
+python -m benchmark.extract_results runs/qwen3_8b_prompts
 ```
 
-This reads every `run.log` in the folder and writes `runs_gpt-4o_vs_rule/results.log` (or a file given as the second argument):
+This reads every `run.log` in the folder and writes `results.log` and `results.csv` there:
 
 - **Matches Overview**: for each match (`<blue> vs <red>`), the winner of each game and the total points, counting +1 for a blue win, -1 for a red win and 0 for a draw.
 - **Matches Details**: for each game, the end step and both sides' statistics from `benchmark/metric.py`: unit production, unit kills, unit losses, damage dealt, damage taken, resources spent and resources harvested.
+- **results.csv**: one row per game with the match, players, map, round, winner, points, end step and both sides' statistics, ready for e.g. pandas.
 
 Games that crashed have no result line in `run.log` and are not counted.
 
@@ -189,21 +216,24 @@ Games that crashed have no result line in `run.log` and are not counted.
   - script_mapping.py  # mapping LLM tasks to action tensors
   - task2actions.py  # parameterized skills
   - utils.py  # path planning, task parsing and task bookkeeping
-- llm_agents/  # wrapping LLM
-  - llm_agent.py  # LLM clients and prompting strategies
+- llm_agents/  # LLM agents
+  - llm.py  # LLM API clients
+  - methods.py  # agent methods (prompting strategies), registered in METHODS
   - prompts.py  # prompt templates
 - configs/
   - configs.yaml  # default run arguments
   - prompts/  # prompt templates, few-shot examples and tips
-- benchmark/  # running and evaluating matches
+- benchmark/  # running and evaluating games
   - aibot_vs_aibot.py  # rule-based AI bot vs rule-based AI bot
   - llm_vs_aibot.py  # LLM vs rule-based AI bot
   - llm_vs_llm.py  # LLM vs LLM
-  - run.sh  # batch runs
+  - sweep.py  # run an experiment YAML
   - replay.py  # self-contained HTML replay (--save_replay)
   - metric.py  # per-game statistics
-  - extract_results.py  # results report from run logs
-  - utils.py  # map and bot lists, command-line arguments, the game loop shared by the scripts
+  - extract_results.py  # results.log and results.csv from run logs
+  - utils.py  # maps and bots, command-line arguments, the game loop shared by the scripts
+- experiments/  # experiment definitions (YAML)
+- runs/  # game outputs, not tracked by git
 - build.sh  # Compiling Java microRTS
 - pyproject.toml
 - uv.lock

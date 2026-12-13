@@ -1,48 +1,7 @@
+"""LLM API clients. make_llm picks one by the model name."""
 import os
 
-import yaml
 from openai import OpenAI
-
-import llm_interface.utils as utils
-from .prompts import PROMPT_TEMPLATES, REFLECT_TEMPLATE, PROMPTS_DIR
-
-
-class LLMAgent:
-    def __init__(self, engine, temperature, max_tokens, map_name, prompt_config) -> None:
-        if prompt_config not in PROMPT_TEMPLATES:
-            raise ValueError(f"Unknown prompt: {prompt_config}")
-        self.llm = make_llm(engine, temperature, max_tokens)
-        self.prompt_config = prompt_config
-        self.examples = self.tips = ""
-        if prompt_config != "zero_shot":
-            with open(os.path.join(PROMPTS_DIR, f"{map_name}_few_shot.yaml")) as f:
-                content = yaml.safe_load(f)
-            self.examples, self.tips = content["EXAMPLES"], content["TIPS"]
-
-    def run(self, obs: str) -> str:
-        """Ask for a task plan. Errors are returned as text, so the game goes on."""
-        try:
-            tips = self.reflect(obs) if self.prompt_config == "few_shot_w_reflect" else self.tips
-            prompt = PROMPT_TEMPLATES[self.prompt_config].format(
-                examples=self.examples,
-                tips=tips,
-                observation=obs,
-                fight_for=utils.FIGHT_FOR,
-            )
-            print(prompt)
-            response = self.llm(prompt)
-        except Exception as e:
-            response = f"LLM response error: {e!r}"
-        print(response)
-        return response
-
-    def reflect(self, obs: str) -> str:
-        """Ask the LLM to pick the tips that fit the current situation."""
-        prompt = REFLECT_TEMPLATE.format(
-            examples=self.tips, observation=obs, fight_for=utils.FIGHT_FOR
-        )
-        response = self.llm(prompt)
-        return response.split("START OF TIPS")[-1].split("END OF TIPS")[0]
 
 
 class ChatLLM:
@@ -138,7 +97,7 @@ def make_llm(engine: str, temperature: float, max_tokens: int):
 
 
 if __name__ == "__main__":
-    # Check an API connection: python -m llm_agents.llm_agent [model]
+    # Check an API connection: python -m llm_agents.llm [model]
     import sys
 
     model = sys.argv[1] if len(sys.argv) > 1 else "Qwen/Qwen3-8B"

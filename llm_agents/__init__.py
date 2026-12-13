@@ -1,3 +1,4 @@
-from .llm_agent import LLMAgent
+from .llm import make_llm
+from .methods import METHODS, make_agent
 
-__all__ = ["LLMAgent"]
+__all__ = ["make_agent", "make_llm", "METHODS"]

@@ -1,0 +1,9 @@
+# Every AI bot against every AI bot: the baseline for the LLM experiments.
+# Run: python -m benchmark.sweep experiments/bot_baselines.yaml
+blue: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 5
+jobs: 4
+args:
+  max_steps: 2000

@@ -1,11 +1,11 @@
-"""LLM (blue) vs AI bot (red), e.g. --blue Qwen/Qwen3-8B --blue_prompt zero_shot --red coacAI"""
+"""LLM (blue) vs AI bot (red), e.g. --blue Qwen/Qwen3-8B --blue_method zero_shot --red coacAI"""
 import sys
 
 import numpy as np
 
-from benchmark.utils import AI_MAPPING, CHOSEN_MAPS, load_args, make_run_dir, run_game
+from benchmark.utils import AI_MAPPING, MAPS, load_args, make_run_dir, player_label, run_game
 from gym_microrts.envs.plap_vec_env import MicroRTSGridModePLAPVecEnv
-from llm_agents import LLMAgent
+from llm_agents import make_agent
 
 
 def main():
@@ -13,12 +13,11 @@ def main():
     if args.blue in AI_MAPPING or args.red not in AI_MAPPING:
         sys.exit(
             "llm_vs_aibot: the LLM plays blue and the AI bot plays red, "
-            "e.g. --blue Qwen/Qwen3-8B --blue_prompt zero_shot --red coacAI"
+            "e.g. --blue Qwen/Qwen3-8B --blue_method zero_shot --red coacAI"
         )
-    map_path = CHOSEN_MAPS[args.map_index]
-    map_name = map_path.split("/")[-1].split(".xml")[0]
+    map_path = MAPS[args.map]
 
-    agent = LLMAgent(args.blue, args.temperature, args.max_tokens, map_name, args.blue_prompt)
+    agent = make_agent(args.blue, args.blue_method, args.temperature, args.max_tokens, args.map)
     env = MicroRTSGridModePLAPVecEnv(
         num_selfplay_envs=0,
         num_bot_envs=1,
@@ -27,10 +26,8 @@ def main():
         map_paths=[map_path],
         reward_weight=np.array([10, 0, 0, 0, 0, 0]),
     )
-    run_dir = make_run_dir(
-        args, f"runs_{args.blue}_vs_rule", f"{args.blue_prompt}_vs_{args.red}", map_path
-    )
-    blue = f"{args.blue} ({args.blue_prompt})"
+    blue = player_label(args.blue, args.blue_method)
+    run_dir = make_run_dir(args, blue, args.red)
     run_game(env, {"blue": agent}, args, run_dir, blue, args.red, map_path)
 
 

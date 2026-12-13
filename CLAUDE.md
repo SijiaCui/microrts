@@ -13,20 +13,20 @@ uv sync                      # core deps; extras: --extra all-llm (anthropic, ge
 bash build.sh                # compile Java microRTS -> gym_microrts/microrts/microrts.jar (needs a JDK; on macOS it falls back to Homebrew openjdk)
 ```
 
-Always run scripts as modules from the repo root (`python -m benchmark.<script>`). Defaults come from `configs/configs.yaml`, and `--map_index` picks a map from `CHOSEN_MAPS` in `benchmark/utils.py`.
+Always run scripts as modules from the repo root (`python -m benchmark.<script>`); outputs go to `runs/` under the current directory. Defaults come from `configs/configs.yaml`, and `--map` takes a map name from `MAPS` in `benchmark/utils.py`.
 
 ```bash
 # Quick smoke test, no API key needed
-python -m benchmark.aibot_vs_aibot --blue coacAI --red workerRushAI --map_index 3 --max_steps 300
+python -m benchmark.aibot_vs_aibot --blue coacAI --red workerRushAI --map basesWorkers8x8 --max_steps 300
 
-python -m benchmark.llm_vs_aibot --blue Qwen/Qwen3-8B --blue_prompt zero_shot --red coacAI --map_index 3 [--save_replay]
-python -m benchmark.llm_vs_llm --blue <model> --blue_prompt zero_shot --red <model> --red_prompt zero_shot
-python -m benchmark.extract_results runs_<...>       # writes runs_<...>/results.log
-python -m llm_agents.llm_agent Qwen/Qwen3-8B         # check an API key and endpoint
-bash benchmark/run.sh                                # batch runs (edit its lists first)
+python -m benchmark.llm_vs_aibot --blue Qwen/Qwen3-8B --blue_method zero_shot --red coacAI --map basesWorkers8x8 [--save_replay]
+python -m benchmark.llm_vs_llm --blue <model> --blue_method zero_shot --red <model> --red_method few_shot
+python -m benchmark.sweep experiments/<name>.yaml [--dry_run]   # an experiment: many games, in parallel
+python -m benchmark.extract_results runs/<exp>                  # writes results.log and results.csv there
+python -m llm_agents.llm Qwen/Qwen3-8B                          # check an API key and endpoint
 ```
 
-There is no Python test suite and no linter config. The Java tests under `gym_microrts/microrts/test` are not wired into any workflow. To check a change, run a short match and read its `run.log`. To exercise the LLM path without an API key, replace `LLMAgent` in the runner module with a stub whose `run(obs_text)` returns a fixed plan, then call the runner's `main()`.
+There is no Python test suite and no linter config. The Java tests under `gym_microrts/microrts/test` are not wired into any workflow. To check a change, run a short match and read its `run.log`. To exercise the LLM path without an API key, either replace `make_agent` in the runner module with a function returning a stub whose `run(obs_text)` returns a fixed plan, or replace `llm_agents.methods.make_llm` to keep the real method with a fake client; then call the runner's `main()`. Run such tests from a scratch directory so their `runs/` doesn't land in the repo.
 
 ## Architecture
 
@@ -35,13 +35,14 @@ There is no Python test suite and no linter config. The Java tests under `gym_mi
 ```
 for each LLM side:
   switch_fight_for(side); obs_2_text(obs[0]) -> (obs_text, obs_dict)
-  every tasks_update_interval steps: LLMAgent.run(obs_text) -> parse_task -> check_task
+  every tasks_update_interval steps: agent.run(obs_text) -> parse_task -> check_task
   other steps:                       update_tasks (drop finished tasks)
   script_mapping(env, tasks, obs_dict) -> action array (H*W, 7)
 env.step(np.array(actions_of_all_llm_sides))
 ```
 
-- All three runners call `run_game`. `agents` maps `"blue"`/`"red"` to an `LLMAgent`. Sides without an agent are AI bots inside the env, so bot vs bot passes `{}`.
+- All three runners call `run_game`. `agents` maps `"blue"`/`"red"` to an agent from `llm_agents.make_agent`. Sides without an agent are AI bots inside the env, so bot vs bot passes `{}`.
+- `run_game` catches any exception from `agent.run` and uses `"LLM response error: ..."` as the reply. That parses to no tasks, so a bad key or endpoint shows up only in `run.log`; the game goes on.
 - Tasks persist between LLM calls. Each task is given to one unit.
 - Any unit that is idle and has an enemy in range attacks it, even if it has a task (`auto_choose_target` in `script_mapping.py`).
 
@@ -74,26 +75,29 @@ env.step(np.array(actions_of_all_llm_sides))
 
 ### LLM layer (`llm_agents/`)
 
-- `make_llm` picks a client by substring of the model name, checked in order:
+- **Methods** (`methods.py`): `METHODS` maps a method name to a class built as `Method(llm, map_name, method)` with `run(obs_text) -> reply`. One agent plays the whole game, so a method can keep memory in `self`. `PromptAgent` makes one call per plan with the method's template; `ReflectAgent` overrides `choose_tips` to ask the LLM for tips first. To add a method, add a class and register it in `METHODS`; the CLI choices and the sweep pick it up from there.
+- **Clients** (`llm.py`): `make_llm` picks a client by substring of the model name, checked in order:
   - `qwen` goes to SiliconFlow, keyed by `FLOW_API_KEY`. `Qwen2-72B-Instruct` uses `QWEN2_BASE` instead when that is set. Qwen3 models are sent `enable_thinking=False`.
   - `gpt` / `o1` use `OPENAI_API_BASE` / `OPENAI_API_KEY`.
   - `deepseek` uses `DEEPSEEK_API_KEY`.
   - `claude` / `gemini` go through `api.openai-proxy.org` with `OPENAI_API_KEY` and need the `all-llm` extra.
   - Any other name raises `ValueError`.
-- A missing provider key raises at startup: `make_llm` never passes `api_key=None`, which would make the OpenAI SDK send `OPENAI_API_KEY` to that provider. After that, `LLMAgent.run` catches every exception and returns it as the string `"LLM response error: ..."`. That reply parses to no tasks, so a bad key or endpoint shows up only in `run.log`; nothing crashes.
+- A missing provider key raises at startup: `make_llm` never passes `api_key=None`, which would make the OpenAI SDK send `OPENAI_API_KEY` to that provider.
 - Prompts:
   - `PROMPT_TEMPLATES` in `llm_agents/prompts.py` are `str.format` strings built from sections of `configs/prompts/base_template.yaml`. Literal braces in the templates must be written as `{{ }}`.
-  - Every prompt mode except `zero_shot` loads `configs/prompts/<map_name>_few_shot.yaml` (`EXAMPLES`, `TIPS`) when the agent is created. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`.
+  - Every method except `zero_shot` loads `configs/prompts/<map_name>_few_shot.yaml` (`EXAMPLES`, `TIPS`) when the agent is created. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`.
   - `few_shot_w_reflect` makes an extra LLM call for every plan, to pick tips.
 - Changing the prompt YAML changes the benchmark. Results from before and after a change are not comparable.
 
-### Runs, logs, evaluation (`benchmark/`)
+### Runs, experiments, evaluation (`benchmark/`)
 
-- `make_run_dir` creates `runs_<...>/<match>/<map>_<i>/` with `configs.yaml`. Slashes in model names become dashes.
+- A player is named by its bot name or `model@method` (`player_label`). `make_run_dir` creates `runs/<exp>/<blue>_vs_<red>/<map>_<i>/` with `configs.yaml`, numbering `<i>` safely when games run in parallel. Slashes in model names become dashes. `--exp` defaults to `adhoc`.
 - `run_game` redirects stdout to `run.log` in that folder, so any `print` inside the game goes to the log, not the terminal. At the end it prints `<winner> | <run_dir>` to the terminal.
+- `sweep.py` plays an experiment YAML from `experiments/`. Every blue × red × map combination is played `rounds` times, with `jobs` games in parallel. Each game is a subprocess, because there is one JVM per process. The pair decides the runner (bot vs bot, LLM vs bot, or LLM vs LLM); an AI bot can't play blue against an LLM. Names and API keys are checked before any game starts. The experiment's name is its file name, and its games go to `runs/<name>/`. At the end the sweep runs `extract_results` there.
+- `extract_results.py` writes `results.log` (a readable report) and `results.csv` (one row per game, with both sides' metrics).
 - `extract_results.py` parses the tail of each `run.log`, so keep these formats stable:
   - the last `Game over at N step! The winner is blue|red <name>` (or `Draw!`) line
   - the `Metric.display()` table printed after it
   - It still scores older logs whose winner line has no side, by matching the `<blue>_vs_<red>` folder name.
 - `replay.py` (`--save_replay`) embeds the JSON of the frames and the LLM plans into one HTML template string, replacing `__REPLAY_DATA__`. It needs no display or FFmpeg. `--record_video` needs both.
-- `runs_*` directories and `tmp/` are gitignored.
+- `runs/` and `tmp/` are gitignored.

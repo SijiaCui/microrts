@@ -5,11 +5,6 @@ __pycache__/
 # ignored files
 videos/
 
-experiments/gym-microrts-static-files/tmp
-experiments/videos/
-experiments/runs/
-experiments/models/
-
 gym_microrts/microrts/microrts.jar
 show_maps/
 texts/
@@ -20,7 +15,7 @@ data.json
 .vscode/
 .env
 *.log
-*runs*/
+runs/
 backup*/
 *.zip
 .venv/

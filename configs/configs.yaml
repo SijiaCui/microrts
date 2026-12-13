@@ -1,11 +1,13 @@
+# Defaults for the single-game runners (benchmark/*_vs_*.py); command-line flags override them.
 max_steps: 2000
 tasks_update_interval: 100
+map: basesWorkers8x8
 blue: Qwen/Qwen3-8B
 red: coacAI
+blue_method: zero_shot
+red_method: zero_shot
 llm_engine_temperature: 0.7
 llm_engine_max_tokens: 256
-blue_prompt: zero_shot
-red_prompt: zero_shot
 video_fps: 10
 video_length: 2000
-map_index: 3
+exp: adhoc  # games go to runs/<exp>/

@@ -22,7 +22,7 @@ PROMPT_TEMPLATES = {
     "few_shot": _head + _base["EXAMPLES"] + _base["START"],
     "zero_shot_w_tips": _head + _base["START"] + _base["TIPS"],
     "few_shot_w_tips": _head + _base["EXAMPLES"] + _base["START"] + _base["TIPS"],
-    # same as few_shot_w_tips, with tips the LLM picks first (see LLMAgent.reflect)
+    # same as few_shot_w_tips, with tips the LLM picks first (see methods.ReflectAgent)
     "few_shot_w_reflect": _head + _base["EXAMPLES"] + _base["START"] + _base["TIPS"],
 }
 

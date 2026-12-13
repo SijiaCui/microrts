@@ -1,0 +1,23 @@
+# Qwen3-8B with each prompt method against each AI bot.
+# Run: python -m benchmark.sweep experiments/qwen3_8b_prompts.yaml  (needs FLOW_API_KEY)
+# Results: runs/qwen3_8b_prompts/results.log and results.csv
+
+# A player is an AI bot name, or model@method (methods: llm_agents/methods.py).
+# An AI bot can't play blue against an LLM on red.
+blue:
+  - Qwen/Qwen3-8B@zero_shot
+  - Qwen/Qwen3-8B@zero_shot_w_tips
+  - Qwen/Qwen3-8B@few_shot
+  - Qwen/Qwen3-8B@few_shot_w_tips
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers8x8]  # names from MAPS in benchmark/utils.py
+rounds: 5                # games per combination
+jobs: 4                  # games run in parallel; lower it if the API rate-limits
+
+# Other runner flags (defaults: configs/configs.yaml)
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256
+  save_replay: true

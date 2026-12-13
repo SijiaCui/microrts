@@ -1,6 +1,12 @@
-"""Results report from run logs: python -m benchmark.extract_results RUNS_DIR [RESULTS_FILE]"""
+"""Results of the games in a runs folder: python -m benchmark.extract_results runs/<exp>
+
+Writes runs/<exp>/results.log (a readable report) and runs/<exp>/results.csv (one row per game).
+"""
+import csv
 import os
 import sys
+
+from benchmark.metric import METRICS
 
 
 def get_result(run_dir, blue, red):
@@ -32,9 +38,30 @@ def round_index(run: str) -> int:
     return int(index) if index.isdigit() else 0
 
 
-def extract_results(runs_dir, filename):
-    """Write each <blue>_vs_<red> match's rounds and total points to filename."""
-    matches = {}
+def csv_row(experiment, match, blue, red, run, point, detail) -> dict:
+    """One results.csv row, from the game's "Game over" line and metric table."""
+    map_name, _, round_ = run.rpartition("_")
+    row = {
+        "experiment": experiment,
+        "match": match,
+        "blue": blue,
+        "red": red,
+        "map": map_name,
+        "round": round_,
+        "winner": {1: "blue", -1: "red", 0: "draw"}[point],
+        "point": point,
+        "end_step": int(detail.split("Game over at ")[-1].split(" step")[0]),
+    }
+    for side in ("Blue", "Red"):
+        values = detail.split(f"\n{side} ")[-1].split("\n")[0].split()
+        row.update({f"{side.lower()}_{name}": int(v) for name, v in zip(METRICS, values)})
+    return row
+
+
+def extract_results(runs_dir):
+    """Write results.log and results.csv for every <blue>_vs_<red>/<map>_<i> game in runs_dir."""
+    experiment = os.path.basename(os.path.normpath(runs_dir))
+    matches, rows = {}, []
     for match in sorted(os.listdir(runs_dir)):
         match_dir = os.path.join(runs_dir, match)
         if not os.path.isdir(match_dir) or "_vs_" not in match:
@@ -45,9 +72,10 @@ def extract_results(runs_dir, filename):
             result = get_result(os.path.join(match_dir, run), blue, red)
             if result:
                 rounds.append((run, *result))
+                rows.append(csv_row(experiment, match, blue, red, run, result[1], result[2]))
         matches[match.replace("_vs_", " vs ", 1)] = rounds
 
-    with open(filename, "w") as f:
+    with open(os.path.join(runs_dir, "results.log"), "w") as f:
         f.write("=" * 80 + "\n")
         f.write(" " * 32 + "Matches Overview\n")
         f.write("=" * 80 + "\n\n")
@@ -64,10 +92,18 @@ def extract_results(runs_dir, filename):
             for run, _, _, detail in rounds:
                 f.write(f"{run} detail: \n{detail}\n")
 
+    with open(os.path.join(runs_dir, "results.csv"), "w", newline="") as f:
+        fields = ["experiment", "match", "blue", "red", "map", "round", "winner", "point", "end_step"]
+        fields += [f"{side}_{name}" for side in ("blue", "red") for name in METRICS]
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+    return len(rows)
+
 
 if __name__ == "__main__":
     runs_dir = sys.argv[1]
-    filename = sys.argv[2] if len(sys.argv) > 2 else os.path.join(runs_dir, "results.log")
-    extract_results(runs_dir, filename)
-    with open(filename) as f:
+    games = extract_results(runs_dir)
+    with open(os.path.join(runs_dir, "results.log")) as f:
         print(f.read())
+    print(f"{games} games -> {os.path.join(runs_dir, 'results.csv')}")

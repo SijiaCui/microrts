@@ -9,7 +9,7 @@ import yaml
 from benchmark.metric import Metric
 from benchmark.replay import ReplayRecorder
 from gym_microrts import microrts_ai
-from llm_agents.prompts import PROMPT_TEMPLATES
+from llm_agents import METHODS
 from llm_interface import (
     get_json,
     obs_2_text,
@@ -21,32 +21,33 @@ from llm_interface import (
     update_tasks,
 )
 
-CHOSEN_MAPS = {
+# map name -> map file under gym_microrts/microrts/
+MAPS = {
     # 4x4 only blue
-    "0": "maps/4x4/baseOneWorkerMaxResources4x4.xml",  # Only blue: 1 base, 1 worker; MaxResources
+    "baseOneWorkerMaxResources4x4": "maps/4x4/baseOneWorkerMaxResources4x4.xml",  # Only blue: 1 base, 1 worker; MaxResources
     # 4x4 not balance
-    "1": "maps/4x4/base4x4.xml",  # Blue: 1 base, 1 worker; Red: 1 base; not balance
+    "base4x4": "maps/4x4/base4x4.xml",  # Blue: 1 base, 1 worker; Red: 1 base; not balance
     # standard
-    "2": "maps/4x4/basesWorkers4x4.xml",  # Blue/Red: 1 base, 1 worker
-    "3": "maps/8x8/basesWorkers8x8.xml",  # Blue/Red: 1 base, 1 worker ✅
-    "4": "maps/16x16/basesWorkers16x16.xml",  # Blue/Red: 1 base, 1 worker ✅
+    "basesWorkers4x4": "maps/4x4/basesWorkers4x4.xml",  # Blue/Red: 1 base, 1 worker
+    "basesWorkers8x8": "maps/8x8/basesWorkers8x8.xml",  # Blue/Red: 1 base, 1 worker ✅
+    "basesWorkers16x16": "maps/16x16/basesWorkers16x16.xml",  # Blue/Red: 1 base, 1 worker ✅
     # standard multi-bases
-    "5": "maps/8x8/TwoBasesWorkers8x8.xml",  # Blue/Red: 2 base, 2 worker ✅
-    "6": "maps/8x8/ThreeBasesWorkers8x8.xml",  # Blue/Red: 3 base, 3 worker
-    "7": "maps/8x8/FourBasesWorkers8x8.xml",  # Blue/Red: 4 base, 4 worker ✅
-    "8": "maps/12x12/SixBasesWorkers12x12.xml",  # Blue/Red: 6 base, 6 worker
-    "9": "maps/16x16/EightBasesWorkers16x16.xml",  # Blue/Red: 8 base, 8 worker ✅
-    "10": "maps/EightBasesWorkers16x12.xml",  # Blue/Red: 8 base, 8 worker
+    "TwoBasesWorkers8x8": "maps/8x8/TwoBasesWorkers8x8.xml",  # Blue/Red: 2 base, 2 worker ✅
+    "ThreeBasesWorkers8x8": "maps/8x8/ThreeBasesWorkers8x8.xml",  # Blue/Red: 3 base, 3 worker
+    "FourBasesWorkers8x8": "maps/8x8/FourBasesWorkers8x8.xml",  # Blue/Red: 4 base, 4 worker ✅
+    "SixBasesWorkers12x12": "maps/12x12/SixBasesWorkers12x12.xml",  # Blue/Red: 6 base, 6 worker
+    "EightBasesWorkers16x16": "maps/16x16/EightBasesWorkers16x16.xml",  # Blue/Red: 8 base, 8 worker ✅
+    "EightBasesWorkers16x12": "maps/EightBasesWorkers16x12.xml",  # Blue/Red: 8 base, 8 worker
     # 8x8 Obstacle
-    "11": "maps/8x8/basesWorkers8x8Obstacle.xml",  # Blue/Red: 1 base, 1 worker; Obstacle
+    "basesWorkers8x8Obstacle": "maps/8x8/basesWorkers8x8Obstacle.xml",  # Blue/Red: 1 base, 1 worker; Obstacle
     # melee
-    "12": "maps/melee4x4light2.xml",  # Blue/Red: 2 light
-    "13": "maps/melee4x4Mixed2.xml",  # Blue/Red: 1 light, 1 heavy
-    "14": "maps/8x8/melee8x8light4.xml",  # Blue/Red: 4 light
-    "15": "maps/8x8/melee8x8Mixed4.xml",  # Blue/Red: 2 light, 2 heavy
-    "16": "maps/8x8/melee8x8Mixed6.xml",  # Blue/Red: 2 light, 2 heavy, 2 ranged
-    "17": "maps/12x12/melee12x12Mixed12.xml",  # Blue/Red: 4 light, 4 heavy, 4 ranged
-    "18": "maps/melee14x12Mixed18.xml",  # Blue/Red: 6 light, 6 heavy, 6 ranged
+    "melee4x4light2": "maps/melee4x4light2.xml",  # Blue/Red: 2 light
+    "melee4x4Mixed2": "maps/melee4x4Mixed2.xml",  # Blue/Red: 1 light, 1 heavy
+    "melee8x8light4": "maps/8x8/melee8x8light4.xml",  # Blue/Red: 4 light
+    "melee8x8Mixed4": "maps/8x8/melee8x8Mixed4.xml",  # Blue/Red: 2 light, 2 heavy
+    "melee8x8Mixed6": "maps/8x8/melee8x8Mixed6.xml",  # Blue/Red: 2 light, 2 heavy, 2 ranged
+    "melee12x12Mixed12": "maps/12x12/melee12x12Mixed12.xml",  # Blue/Red: 4 light, 4 heavy, 4 ranged
+    "melee14x12Mixed18": "maps/melee14x12Mixed18.xml",  # Blue/Red: 6 light, 6 heavy, 6 ranged
 }
 
 AI_MAPPING = {
@@ -75,19 +76,15 @@ def load_args():
     parser.add_argument(
         "--tasks_update_interval", type=int, default=int(config["tasks_update_interval"])
     )
-    parser.add_argument(
-        "--map_index", type=str, default=str(config["map_index"]), choices=CHOSEN_MAPS
-    )
+    parser.add_argument("--map", type=str, default=config["map"], choices=MAPS)
 
-    # players: an AI bot name, or an LLM model name with its prompt
+    # players: an AI bot name, or an LLM model name with its method
     parser.add_argument("--blue", type=str, default=config["blue"])
     parser.add_argument("--red", type=str, default=config["red"])
     parser.add_argument(
-        "--blue_prompt", type=str, default=config["blue_prompt"], choices=PROMPT_TEMPLATES
+        "--blue_method", type=str, default=config["blue_method"], choices=METHODS
     )
-    parser.add_argument(
-        "--red_prompt", type=str, default=config["red_prompt"], choices=PROMPT_TEMPLATES
-    )
+    parser.add_argument("--red_method", type=str, default=config["red_method"], choices=METHODS)
     parser.add_argument(
         "--temperature", type=float, default=float(config["llm_engine_temperature"])
     )
@@ -99,16 +96,24 @@ def load_args():
     parser.add_argument("--video_length", type=int, default=int(config["video_length"]))
     parser.add_argument("--save_replay", action="store_true")
 
+    # output: runs/<exp>/
+    parser.add_argument("--exp", type=str, default=config["exp"])
+
     return parser.parse_args()
 
 
-def make_run_dir(args, runs_dir: str, match: str, map_path: str) -> str:
-    """Create a new <runs_dir>/<match>/<map>_<i>/ holding the run's configs.yaml.
+def player_label(name: str, method: str = None) -> str:
+    """How a player is named in run folders, logs and sweeps: a bot name, or model@method."""
+    return name if method is None else f"{name}@{method}"
+
+
+def make_run_dir(args, blue: str, red: str) -> str:
+    """Create a new runs/<exp>/<blue>_vs_<red>/<map>_<i>/ holding the run's configs.yaml.
 
     Slashes in the names (e.g. Qwen/Qwen3-8B) become dashes.
     """
-    map_name = map_path.split("maps/")[-1].split(".xml")[0]
-    base = os.path.join(*(name.replace("/", "-") for name in (runs_dir, match, map_name)))
+    match = f"{blue}_vs_{red}"
+    base = os.path.join("runs", *(name.replace("/", "-") for name in (args.exp, match, args.map)))
     for i in itertools.count(1):
         run_dir = f"{base}_{i}"
         try:
@@ -124,8 +129,9 @@ def make_run_dir(args, runs_dir: str, match: str, map_path: str) -> str:
 def run_game(env, agents: dict, args, run_dir: str, blue: str, red: str, map_path: str) -> str:
     """Play one game and write run_dir/run.log. Returns the winner.
 
-    agents maps "blue" / "red" to the LLMAgent playing that side; the other sides are
-    AI bots inside env. blue / red name the players in the log and the replay.
+    agents maps "blue" / "red" to the agent (llm_agents.make_agent) playing that side;
+    the other sides are AI bots inside env. blue / red name the players in the log and
+    the replay.
     """
     if args.record_video:
         from gym_microrts.envs.plap_vec_video_recorder import PLAPVecVideoRecorder
@@ -153,7 +159,11 @@ def run_game(env, agents: dict, args, run_dir: str, blue: str, red: str, map_pat
                 switch_fight_for(side)
                 obs_text, side_obs = obs_2_text(obs[0])
                 if step % args.tasks_update_interval == 0:  # new plan
-                    response = agent.run(obs_text)
+                    try:
+                        response = agent.run(obs_text)
+                    except Exception as e:  # the game goes on without new tasks
+                        response = f"LLM response error: {e!r}"
+                    print(response)
                     situation[side], _ = update_situation(situation[side], side_obs)
                     tasks[side] = check_task(parse_task(response), side_obs, situation[side])
                     if replay:
