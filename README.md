@@ -8,18 +8,22 @@ This repository is based on [microRTS](https://github.com/Farama-Foundation/Micr
 
 Prerequisites:
 
-- Python 3.9
-- [Poetry](https://python-poetry.org/)
-- Java 8.0+
-- FFmpeg (for video recording utilities)
+- Python 3.9+
+- [uv](https://docs.astral.sh/uv/) (or `pip`)
+- Java 8+ (e.g. on macOS: `brew install openjdk@17`)
+- FFmpeg (optional, only for `--record_video`)
 
 ```bash
-# Create a virtual environment and install all dependencies.
-poetry install
-poetry shell
+# Create a virtual environment and install minimal core dependencies
+# (numpy, JPype1, gymnasium, PyYAML, openai).
+uv sync
 
-# Compile the Java microRTS into gym_microrts/microrts/microrts.jar.
-# The environments also do this on start-up when `autobuild=True`.
+# Optional extras for Anthropic / Gemini SDKs or video recording:
+# uv sync --extra all-llm
+# uv sync --extra video
+
+# Compile Java microRTS into gym_microrts/microrts/microrts.jar.
+# The environments also auto-build this when `microrts.jar` is missing.
 bash build.sh
 ```
 
@@ -193,7 +197,7 @@ Games that crashed have no result line in `run.log` and are not counted.
   - extract_results.py  # results report from run logs
   - utils.py  # map list and command-line arguments
 - build.sh  # Compiling Java microRTS
-- poetry.lock
 - pyproject.toml
+- uv.lock
 - README.md
 ```

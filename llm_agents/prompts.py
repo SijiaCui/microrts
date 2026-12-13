@@ -1,6 +1,14 @@
 import os
 import yaml
-from langchain.prompts import PromptTemplate
+
+
+class PromptTemplate:
+    def __init__(self, input_variables, template: str) -> None:
+        self.input_variables = input_variables
+        self.template = template
+
+    def format(self, **kwargs) -> str:
+        return self.template.format(**kwargs)
 
 PROMPTS_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "prompts"

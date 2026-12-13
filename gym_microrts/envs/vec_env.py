@@ -6,15 +6,15 @@ import warnings
 import xml.etree.ElementTree as ET
 from itertools import cycle
 
-import gym
+import gymnasium as gym
 import jpype
 import jpype.imports
 import numpy as np
 from jpype.imports import registerDomain
 from jpype.types import JArray, JInt
-from PIL import Image
 
 import gym_microrts
+from gym_microrts.envs.plap_vec_env import _ensure_java_home
 
 MICRORTS_CLONE_MESSAGE = """
 WARNING: the repository does not include the microrts git submodule.
@@ -84,14 +84,15 @@ class MicroRTSGridModeVecEnv:
             print(MICRORTS_CLONE_MESSAGE)
             os.system(f"git submodule update --init --recursive")
 
-        if autobuild:
-            print(f"removing {self.microrts_path}/microrts.jar...")
-            if os.path.exists(f"{self.microrts_path}/microrts.jar"):
-                os.remove(f"{self.microrts_path}/microrts.jar")
-            print(f"building {self.microrts_path}/microrts.jar...")
+        jar_path = f"{self.microrts_path}/microrts.jar"
+        if autobuild or not os.path.exists(jar_path):
+            if os.path.exists(jar_path):
+                print(f"removing {jar_path}...")
+                os.remove(jar_path)
+            print(f"building {jar_path}...")
             root_dir = os.path.dirname(gym_microrts.__path__[0])
             print(root_dir)
-            subprocess.run(["bash", "build.sh", "&>", "build.log"], cwd=f"{root_dir}")
+            subprocess.run(["bash", "build.sh"], cwd=root_dir, check=True)
 
         # read map
         root = ET.parse(os.path.join(self.microrts_path, self.map_paths[0])).getroot()
@@ -99,6 +100,7 @@ class MicroRTSGridModeVecEnv:
 
         # launch the JVM
         if not jpype._jpype.isStarted():
+            _ensure_java_home()
             registerDomain("ts", alias="tests")
             registerDomain("ai")
             jars = [
@@ -151,7 +153,7 @@ class MicroRTSGridModeVecEnv:
         if partial_obs:
             self.num_planes = [5, 5, 3, len(self.utt["unitTypes"]) + 1, 6, 2]
         self.observation_space = gym.spaces.Box(
-            low=0.0, high=1.0, shape=(self.height, self.width, sum(self.num_planes)), dtype=np.int32
+            low=0, high=1, shape=(self.height, self.width, sum(self.num_planes)), dtype=np.int32
         )
 
         self.num_planes_len = len(self.num_planes)
@@ -269,6 +271,8 @@ class MicroRTSGridModeVecEnv:
             if sys.platform == "darwin":
                 warnings.warn(MICRORTS_MAC_OS_RENDER_MESSAGE)
         elif mode == "rgb_array":
+            from PIL import Image
+
             bytes_array = np.array(self.render_client.render(True))
             image = Image.frombytes("RGB", (640, 640), bytes_array)
             return np.array(image)[:, :, ::-1]
@@ -323,20 +327,22 @@ class MicroRTSBotVecEnv(MicroRTSGridModeVecEnv):
             print(MICRORTS_CLONE_MESSAGE)
             os.system(f"git submodule update --init --recursive")
 
-        if autobuild:
-            print(f"removing {self.microrts_path}/microrts.jar...")
-            if os.path.exists(f"{self.microrts_path}/microrts.jar"):
-                os.remove(f"{self.microrts_path}/microrts.jar")
-            print(f"building {self.microrts_path}/microrts.jar...")
+        jar_path = f"{self.microrts_path}/microrts.jar"
+        if autobuild or not os.path.exists(jar_path):
+            if os.path.exists(jar_path):
+                print(f"removing {jar_path}...")
+                os.remove(jar_path)
+            print(f"building {jar_path}...")
             root_dir = os.path.dirname(gym_microrts.__path__[0])
             print(root_dir)
-            subprocess.run(["bash", "build.sh", "&>", "build.log"], cwd=f"{root_dir}")
+            subprocess.run(["bash", "build.sh"], cwd=root_dir, check=True)
 
         root = ET.parse(os.path.join(self.microrts_path, self.map_paths[0])).getroot()
         self.height, self.width = int(root.get("height")), int(root.get("width"))
 
         # launch the JVM
         if not jpype._jpype.isStarted():
+            _ensure_java_home()
             registerDomain("ts", alias="tests")
             registerDomain("ai")
             registerDomain("rts")

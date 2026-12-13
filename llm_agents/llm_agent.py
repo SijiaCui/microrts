@@ -1,7 +1,5 @@
-from openai import OpenAI
 import os
 import yaml
-import tiktoken
 from openai import OpenAI
 
 from .prompts import (

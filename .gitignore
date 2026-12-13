@@ -23,3 +23,5 @@ data.json
 *runs*/
 backup*/
 *.zip
+.venv/
+*.egg-info/

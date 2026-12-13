@@ -14,7 +14,6 @@ from benchmark.utils import CHOSEN_MAPS, load_args
 from llm_agents import LLMAgent
 from benchmark.metric import Metric
 from gym_microrts.envs.plap_vec_env import MicroRTSGridModePLAPVecEnv
-from gym_microrts.envs.plap_vec_video_recorder import PLAPVecVideoRecorder
 import warnings
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
@@ -50,6 +49,8 @@ def init_environment(args, map_path, run_dir):
         autobuild=False,
     )
     if args.record_video:
+        from gym_microrts.envs.plap_vec_video_recorder import PLAPVecVideoRecorder
+
         env.metadata["video.frames_per_second"] = args.video_fps
         env = PLAPVecVideoRecorder(
             env,

@@ -7,7 +7,6 @@ from llm_interface import obs_2_text
 from benchmark.metric import Metric
 from gym_microrts import microrts_ai
 from gym_microrts.envs.plap_vec_env import MicroRTSBotPLAPVecEnv
-from gym_microrts.envs.plap_vec_video_recorder import PLAPVecVideoRecorder
 import warnings
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
@@ -50,9 +49,11 @@ def init_environment(args, map_path, run_dir):
         max_steps=args.max_steps,
         map_paths=[map_path],
         reward_weight=np.array([10, 0, 0, 0, 0, 0]),
-        autobuild=True,
+        autobuild=False,
     )
     if args.record_video:
+        from gym_microrts.envs.plap_vec_video_recorder import PLAPVecVideoRecorder
+
         env.metadata["video.frames_per_second"] = args.video_fps
         env = PLAPVecVideoRecorder(
             env,
