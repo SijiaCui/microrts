@@ -176,7 +176,13 @@ def run_game(env, agents: dict, args, run_dir: str, blue: str, red: str, map_pat
         env.close()
         # extract_results reads the "Game over" line and the metric table after it
         print("\n")
-        winner = f"blue {blue}" if reward[0] > 0 else f"red {red}" if reward[0] < 0 else "draw"
+        # microRTS also gives blue -1 when both sides lose their last units on the same step
+        red_alive = any(isinstance(unit, dict) for unit in obs_dict["red"].values())
+        winner = (
+            f"blue {blue}" if reward[0] > 0
+            else f"red {red}" if reward[0] < 0 and red_alive
+            else "draw"
+        )
         result = f"Draw! Between {blue} and {red}" if winner == "draw" else f"The winner is {winner}"
         print(f"Game over at {step} step! {result}")
         metric.display()

@@ -94,17 +94,28 @@ class Gemini:
         return self.model.generate_content(prompt, generation_config=self.config).text
 
 
+def _key(*names: str) -> str:
+    """The first of these environment variables that is set.
+
+    Raises if none is: OpenAI(api_key=None) would send OPENAI_API_KEY to this provider.
+    """
+    for name in names:
+        if os.getenv(name):
+            return os.getenv(name)
+    raise ValueError(f"Set {' or '.join(names)}")
+
+
 def make_llm(engine: str, temperature: float, max_tokens: int):
     """Pick the client by the model name."""
     name = engine.lower()
     request = {"model": engine, "temperature": temperature, "max_tokens": max_tokens}
     if "qwen" in name:
         if engine == "Qwen2-72B-Instruct" and os.getenv("QWEN2_BASE"):
-            client = OpenAI(base_url=os.getenv("QWEN2_BASE"), api_key=os.getenv("QWEN2_KEY"))
+            client = OpenAI(base_url=os.getenv("QWEN2_BASE"), api_key=_key("QWEN2_KEY"))
         else:  # SiliconFlow
             client = OpenAI(
                 base_url=os.getenv("SILICONFLOW_BASE_URL", "https://api.siliconflow.cn/v1"),
-                api_key=os.getenv("FLOW_API_KEY") or os.getenv("QWEN2_KEY"),
+                api_key=_key("FLOW_API_KEY", "QWEN2_KEY"),
                 timeout=30.0,
                 max_retries=2,
             )
@@ -117,7 +128,7 @@ def make_llm(engine: str, temperature: float, max_tokens: int):
             request = {"model": engine, "temperature": 1, "max_completion_tokens": 65536}
         return ChatLLM(client, **request)
     if "deepseek" in name:
-        client = OpenAI(base_url="https://api.deepseek.com", api_key=os.getenv("DEEPSEEK_API_KEY"))
+        client = OpenAI(base_url="https://api.deepseek.com", api_key=_key("DEEPSEEK_API_KEY"))
         return ChatLLM(client, **request)
     if "claude" in name:
         return Claude(engine, temperature, max_tokens)

@@ -131,7 +131,7 @@ def parse_task(text: str) -> list:
     from .task2actions import TASK_SPACE
 
     tasks = []
-    if "START OF TASK" in text:
+    if isinstance(text, str) and "START OF TASK" in text:
         text = text.split("START OF TASK")[1].split("END OF TASK")[0]
         for line in text.splitlines():
             task = line[line.find("[") : line.find("]") + 1]
@@ -142,9 +142,10 @@ def parse_task(text: str) -> list:
             params = re.sub(r"\b([a-zA-Z_]+)\b", r"'\1'", params)  # quote the words
             try:
                 params = ast.literal_eval(params)
-            except Exception:  # not a Python literal
+                valid = params_valid(task, params)
+            except Exception:  # not a Python literal, or e.g. a list where a name belongs
                 continue
-            if params_valid(task, params):
+            if valid:
                 tasks.append((task, params))
     print("Parsed Tasks from LLM's Respond:")
     for task, params in tasks:
@@ -229,7 +230,7 @@ def update_tasks(tasks: List[Tuple], situation, obs_dict):
                     print(f"Completed task: {task[0]}{task[1]}")
                     tasks.remove(task)
                     finished -= 1
-    return check_task(tasks, obs_dict, new), new
+    return check_task(tasks, obs_dict, old), new
 
 
 def check_task(tasks, obs_dict, situation):

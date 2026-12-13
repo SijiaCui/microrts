@@ -80,7 +80,7 @@ env.step(np.array(actions_of_all_llm_sides))
   - `deepseek` uses `DEEPSEEK_API_KEY`.
   - `claude` / `gemini` go through `api.openai-proxy.org` with `OPENAI_API_KEY` and need the `all-llm` extra.
   - Any other name raises `ValueError`.
-- `LLMAgent.run` catches every exception and returns it as the string `"LLM response error: ..."`. That reply parses to no tasks, so a bad key or endpoint shows up only in `run.log`; nothing crashes.
+- A missing provider key raises at startup: `make_llm` never passes `api_key=None`, which would make the OpenAI SDK send `OPENAI_API_KEY` to that provider. After that, `LLMAgent.run` catches every exception and returns it as the string `"LLM response error: ..."`. That reply parses to no tasks, so a bad key or endpoint shows up only in `run.log`; nothing crashes.
 - Prompts:
   - `PROMPT_TEMPLATES` in `llm_agents/prompts.py` are `str.format` strings built from sections of `configs/prompts/base_template.yaml`. Literal braces in the templates must be written as `{{ }}`.
   - Every prompt mode except `zero_shot` loads `configs/prompts/<map_name>_few_shot.yaml` (`EXAMPLES`, `TIPS`) when the agent is created. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`.
