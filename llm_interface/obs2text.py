@@ -6,6 +6,11 @@ __all__ = ["get_json", "obs_2_text"]
 
 
 def get_json(obs: Tuple[np.ndarray, np.ndarray]) -> dict:
+    """Observation (planes of shape [6, height, width], resources of both players) -> dict.
+
+    Locations are (row, col). obs_dict["blue"] / obs_dict["red"] map unit ids to units,
+    plus the "resources" key; obs_dict["units"] maps every cell to its unit or {}.
+    """
     UNIT_ID_INDEX = 0
     HP_INDEX = 1
     RESOURCE_INDEX = 2
@@ -36,7 +41,6 @@ def get_json(obs: Tuple[np.ndarray, np.ndarray]) -> dict:
 
     obs_json = {}
 
-    # 环境
     obs, resources = obs[0], obs[1]
     obs = np.squeeze(obs)
     resources = np.squeeze(resources)
@@ -89,16 +93,7 @@ def get_json(obs: Tuple[np.ndarray, np.ndarray]) -> dict:
     return obs_json
 
 
-CONST_FIGHT_FOR = "blue team"
-CONST_ENEMY = "red team"
-
 CONST_MINERAL = "Mineral Fields"
-CONST_BASE = "base"
-CONST_BARRACK = "barrack"
-CONST_WORKER = "worker"
-CONST_LIGHT = "light soldier"
-CONST_HEAVY = "heavy soldier"
-CONST_RANGED = "ranged soldier"
 
 
 def get_env_text(env_data: dict) -> str:

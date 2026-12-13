@@ -1,205 +1,166 @@
-from typing import Tuple, List, Optional
+import ast
+import re
 from collections import deque
+from typing import List, Optional, Tuple
 
 
+# The side the interface currently plays. Read it as `utils.FIGHT_FOR` at call time.
 FIGHT_FOR = "blue"
 ENEMY = "red"
 
 
 def switch_fight_for(fight_for):
     global FIGHT_FOR, ENEMY
-    if fight_for == "blue":
-        FIGHT_FOR = "blue"
-        ENEMY = "red"
-    else:
-        FIGHT_FOR = "red"
-        ENEMY = "blue"
+    FIGHT_FOR, ENEMY = ("blue", "red") if fight_for == "blue" else ("red", "blue")
 
 
-DIRECTION_INDEX_MAPPING = {
-    "north": 0,
-    "east": 1,
-    "south": 2,
-    "west": 3,
-}
-INDEX_DIRECTION_MAPPING = {v: k for k, v in DIRECTION_INDEX_MAPPING.items()}
+DIRECTION_INDEX_MAPPING = {"north": 0, "east": 1, "south": 2, "west": 3}
 
 UNIT_DAMAGE_MAPPING = {"worker": 1, "light": 2, "heavy": 4, "ranged": 1}
 
 UNIT_RANGE_MAPPING = {"worker": 1, "light": 1, "heavy": 1, "ranged": 3}
-
-UNIT_HP_MAPPING = {"worker": 1, "light": 4, "heavy": 4, "ranged": 1}
 
 BUILDING_SPACE = ["base", "barrack"]
 ALL_UNIT_SPACE = ["worker", "light", "heavy", "ranged", "base", "barrack"]
 
 
 def manhattan_distance(l1, l2) -> int:
-    return sum([abs(l1[i] - l2[i]) for i in range(len(l1))])
+    return abs(l1[0] - l2[0]) + abs(l1[1] - l2[1])
 
 
 def get_direction(location, tgt_loc) -> str:
+    """Direction from location towards tgt_loc; rows (north/south) take precedence."""
     if tgt_loc[0] > location[0]:
         return "south"
-    elif tgt_loc[0] < location[0]:
+    if tgt_loc[0] < location[0]:
         return "north"
-    elif tgt_loc[1] > location[1]:
+    if tgt_loc[1] > location[1]:
         return "east"
-    elif tgt_loc[1] < location[1]:
+    if tgt_loc[1] < location[1]:
         return "west"
-    elif tgt_loc == location:
-        return "stay"
-    else:
-        raise ValueError(f"I only live in two dimensions. {location} -> {tgt_loc}")
+    return "stay"
 
 
 class path_planning:
-    DIRECTION_INDEX_MAPPING = {"north": 0, "east": 1, "south": 2, "west": 3}
+    """BFS on the map; valid_map[row][col] == 1 means the cell is free."""
 
     def __init__(self, valid_map: List[List[int]]) -> None:
         self.height = len(valid_map)
         self.width = len(valid_map[0])
         self.valid_map = valid_map
-        self.max_dist = 10**10
 
     def _get_neighbors_with_directions(
         self, pos: Tuple[int, int]
     ) -> List[Tuple[str, Tuple[int, int]]]:
-        directions = [
+        neighbors = []
+        for dir_name, (dr, dc) in (
             ("north", (-1, 0)),
             ("east", (0, 1)),
             ("south", (1, 0)),
             ("west", (0, -1)),
-        ]
-        neighbors = []
-        for dir_name, (dx, dy) in directions:
-            new_x, new_y = pos[0] + dx, pos[1] + dy
-            if 0 <= new_x < self.height and 0 <= new_y < self.width:
-                neighbors.append((dir_name, (new_x, new_y)))
+        ):
+            row, col = pos[0] + dr, pos[1] + dc
+            if 0 <= row < self.height and 0 <= col < self.width:
+                neighbors.append((dir_name, (row, col)))
         return neighbors
 
     def get_shortest_path(
         self, location: Tuple[int, int], tg_location: Tuple[int, int]
-    ) -> Tuple[Optional[int], Optional[int]]:
+    ) -> Tuple[Optional[int], Optional[str]]:
         """
         Returns:
-            int: path length
-            int: direction index (based on DIRECTION_INDEX_MAPPING)
+            int: path length, None if unreachable (the target cell itself may be occupied)
+            str: direction of the first step, None if unreachable or already there
         """
         if location == tg_location:
             return 0, None
 
-        visited = set()
-        queue = deque()
-        queue.append((location, 0, None))  # position, path_length, first_direction
-        visited.add(location)
-
+        visited = {location}
+        queue = deque([(location, 0, None)])  # position, path_length, first_direction
         while queue:
             pos, dist, first_dir = queue.popleft()
             for dir_name, neighbor in self._get_neighbors_with_directions(pos):
                 if neighbor == tg_location:
-                    if first_dir is None:
-                        first_dir = dir_name
-                    direction_index = self.DIRECTION_INDEX_MAPPING[first_dir]
-                    return dist + 1, direction_index
-                if neighbor not in visited:
-                    if self.valid_map[neighbor[0]][neighbor[1]] == 1:
-                        visited.add(neighbor)
-                        if first_dir is None:
-                            queue.append((neighbor, dist + 1, dir_name))
-                        else:
-                            queue.append((neighbor, dist + 1, first_dir))
-
-        # Cannot find a path
+                    return dist + 1, first_dir or dir_name
+                if neighbor not in visited and self.valid_map[neighbor[0]][neighbor[1]] == 1:
+                    visited.add(neighbor)
+                    queue.append((neighbor, dist + 1, first_dir or dir_name))
         return None, None
 
     def get_path_nearest(
         self, location: Tuple[int, int], targets: List[Tuple[int, int]]
     ) -> Optional[Tuple[int, int]]:
-        """
-        Returns:
-            Tuple[int, int]: the nearest target position
-        """
+        """The target reachable with the shortest path, None if none is reachable."""
         target_set = set(targets)
-        visited = set()
-        queue = deque()
-        queue.append((location, 0))  # position, path_length
-        visited.add(location)
-
+        visited = {location}
+        queue = deque([location])
         while queue:
-            pos, dist = queue.popleft()
+            pos = queue.popleft()
             if pos in target_set:
                 return pos
             for _, neighbor in self._get_neighbors_with_directions(pos):
-                if neighbor not in visited:
-                    if (
-                        self.valid_map[neighbor[0]][neighbor[1]] == 1
-                        or neighbor in target_set
-                    ):
-                        visited.add(neighbor)
-                        queue.append((neighbor, dist + 1))
-
-        # Cannot find any of the targets
+                if neighbor not in visited and (
+                    self.valid_map[neighbor[0]][neighbor[1]] == 1 or neighbor in target_set
+                ):
+                    visited.add(neighbor)
+                    queue.append(neighbor)
         return None
 
     def get_manhattan_nearest(self, location: tuple, targets: List[tuple]) -> tuple:
-        min_i = 0
-        min_dist = self.max_dist
-        for i in range(len(targets)):
-            cur_dist = manhattan_distance(location, targets[i])
-            if cur_dist < min_dist:
-                min_i = i
-                min_dist = cur_dist
-        return targets[min_i]
+        return min(targets, key=lambda target: manhattan_distance(location, target))
 
     def get_locs_with_dist_to_tgt(self, tgt_loc: tuple, dist: int) -> List[tuple]:
-        locs = []
-        for i in range(self.height):
-            for j in range(self.width):
-                if manhattan_distance(tgt_loc, (i, j)) <= dist:
-                    locs.append((i, j))
-        return locs
+        return [
+            (i, j)
+            for i in range(self.height)
+            for j in range(self.width)
+            if manhattan_distance(tgt_loc, (i, j)) <= dist
+        ]
+
+
+# ====================
+#   Task Bookkeeping
+# ====================
 
 
 def parse_task(text: str) -> list:
-    import ast
-    import re
+    """Extract the valid (task, params) pairs between START OF TASK and END OF TASK.
+
+    Lines that are not a valid task are skipped. Returns [] if there is no task list.
+    """
     from .task2actions import TASK_SPACE
 
-    task_list = []
-    params_list = []
-    text = text.split("START OF TASK")[1].split("END OF TASK")[0]
-    text_list = text.split("\n")
-    for task_with_params in text_list:
-        task_beg = task_with_params.find("[")
-        task_end = task_with_params.find("]")
-        param_beg = task_with_params.find("(")
-        param_end = task_with_params.rfind(")")
-        if (
-            task_beg + 1
-            and task_end + 1
-            and task_with_params[task_beg : task_end + 1] in TASK_SPACE
-        ):
-            task = task_with_params[task_beg : task_end + 1]
-        params = re.sub(
-            r"(?<!\')(\b[a-zA-Z_]+\b)(?!\')",
-            r"'\1'",
-            task_with_params[param_beg : param_end + 1],
-        )
-        params = re.sub(r"'(\d+)'", r"\1", params)
-        if param_beg + 1 and param_end + 1:
-            params = ast.literal_eval(params)
-            task, params = params_valid(task, params)
-            if task is not None:
-                task_list.append(task)
-                params_list.append(params)
+    tasks = []
+    if "START OF TASK" in text:
+        text = text.split("START OF TASK")[1].split("END OF TASK")[0]
+        for line in text.splitlines():
+            task = line[line.find("[") : line.find("]") + 1]
+            param_beg, param_end = line.find("("), line.rfind(")")
+            if task not in TASK_SPACE or param_beg == -1 or param_end < param_beg:
+                continue
+            params = re.sub(r"[\"']", "", line[param_beg : param_end + 1])
+            params = re.sub(r"\b([a-zA-Z_]+)\b", r"'\1'", params)  # quote the words
+            try:
+                params = ast.literal_eval(params)
+            except Exception:  # not a Python literal
+                continue
+            if params_valid(task, params):
+                tasks.append((task, params))
     print("Parsed Tasks from LLM's Respond:")
-    for task, params in zip(task_list, params_list):
+    for task, params in tasks:
         print(task, params)
-    return list(zip(task_list, params_list))
+    return tasks
 
 
-def params_valid(task, params):
+def _is_loc(value) -> bool:
+    return (
+        isinstance(value, tuple)
+        and len(value) == 2
+        and all(type(v) is int for v in value)
+    )
+
+
+def params_valid(task, params) -> bool:
     from .task2actions import (
         TASK_DEPLOY_UNIT,
         TASK_HARVEST_MINERAL,
@@ -208,164 +169,107 @@ def params_valid(task, params):
         TASK_ATTACK_ENEMY,
     )
 
-    if task == TASK_DEPLOY_UNIT:
-        if (
-            len(params) == 2
-            and params[0] in UNIT_DAMAGE_MAPPING
-            and type(params[1]) is tuple
-        ):
-            return task, params
+    if not (isinstance(params, tuple) and len(params) == 2):
+        return False
+    first, second = params
     if task == TASK_HARVEST_MINERAL:
-        if (
-            len(params) == 2
-            and type(params) is tuple
-            and type(params[0]) is int
-            and type(params[1]) is int
-        ):
-            return task, params
+        return _is_loc(params)
+    if task == TASK_DEPLOY_UNIT:
+        return first in UNIT_DAMAGE_MAPPING and _is_loc(second)
     if task == TASK_BUILD_BUILDING:
-        if (
-            len(params) == 2
-            and params[0] in BUILDING_SPACE
-            and type(params[1]) is tuple
-        ):
-            return task, params
+        return first in BUILDING_SPACE and _is_loc(second)
     if task == TASK_PRODUCE_UNIT:
-        if (
-            len(params) == 2
-            and params[0] in UNIT_DAMAGE_MAPPING
-            and params[1] in DIRECTION_INDEX_MAPPING
-        ):
-            return task, params
+        return first in UNIT_DAMAGE_MAPPING and second in DIRECTION_INDEX_MAPPING
     if task == TASK_ATTACK_ENEMY:
-        if (
-            len(params) == 2
-            and params[0] in UNIT_DAMAGE_MAPPING
-            and params[1] in ALL_UNIT_SPACE
-        ):
-            return task, params
-
-    return None, None
+        return first in UNIT_DAMAGE_MAPPING and second in ALL_UNIT_SPACE
+    return False
 
 
 def update_situation(situation, obs_dict):
-    init_situation = {
-        "blue": {
-            "worker": 0,
-            "base": 0,
-            "barrack": 0,
-            "light": 0,
-            "heavy": 0,
-            "ranged": 0,
-        },
-        "red": {
-            "worker": 0,
-            "base": 0,
-            "barrack": 0,
-            "light": 0,
-            "heavy": 0,
-            "ranged": 0,
-        },
+    """Count each side's units by type.
+
+    Returns (new_situation, old_situation); old is the given situation, or new if None.
+    """
+    new_situation = {
+        side: {
+            unit_type: sum(
+                isinstance(unit, dict) and unit["type"] == unit_type
+                for unit in obs_dict[side].values()
+            )
+            for unit_type in ALL_UNIT_SPACE
+        }
+        for side in ("blue", "red")
     }
-
-    if situation is None:
-        situation = init_situation
-
-    def update_unit_count(situation_section, obs_section):
-        for unit_type in situation_section.keys():
-            for unit in obs_section.values():
-                if isinstance(unit, dict) and unit["type"] == unit_type:
-                    situation_section[unit_type] += 1
-
-    new_situation = {}
-    new_situation[FIGHT_FOR] = {
-        unit_type: 0 for unit_type in situation[FIGHT_FOR].keys()
-    }
-    new_situation[ENEMY] = {
-        unit_type: 0 for unit_type in situation[ENEMY].keys()
-    }
-
-    update_unit_count(new_situation[FIGHT_FOR], obs_dict[FIGHT_FOR])
-    update_unit_count(new_situation[ENEMY], obs_dict[ENEMY])
-
-    return new_situation, situation
+    return new_situation, situation if situation is not None else new_situation
 
 
 def update_tasks(tasks: List[Tuple], situation, obs_dict):
+    """Drop finished tasks, then check the rest. Returns (tasks, new_situation).
+
+    A produce/build task is finished when we have one more unit of its type, and an
+    attack task when the enemy has one fewer unit of the target type.
+    """
     from .task2actions import TASK_BUILD_BUILDING, TASK_PRODUCE_UNIT, TASK_ATTACK_ENEMY
 
-    new_situation, old_situation = update_situation(situation, obs_dict)
-
-    def process_tasks(tasks, situation_key, unit_index, task_types, changes_condition):
-        for unit_type in new_situation[situation_key].keys():
-            changes = max(changes_condition(unit_type), 0)
+    new, old = update_situation(situation, obs_dict)
+    tasks = list(tasks)
+    for unit_type in ALL_UNIT_SPACE:
+        for task_types, param_index, finished in (
+            (
+                (TASK_PRODUCE_UNIT, TASK_BUILD_BUILDING),
+                0,
+                new[FIGHT_FOR][unit_type] - old[FIGHT_FOR][unit_type],
+            ),
+            ((TASK_ATTACK_ENEMY,), 1, old[ENEMY][unit_type] - new[ENEMY][unit_type]),
+        ):
             for task in tasks[:]:
-                if (
-                    task[0] in task_types
-                    and task[1][unit_index] == unit_type
-                    and changes > 0
-                ):
+                if finished <= 0:
+                    break
+                if task[0] in task_types and task[1][param_index] == unit_type:
                     print(f"Completed task: {task[0]}{task[1]}")
                     tasks.remove(task)
-                    changes -= 1
-                    if changes == 0:
-                        break
+                    finished -= 1
+    return check_task(tasks, obs_dict, new), new
 
-    process_tasks(
-        tasks,
-        FIGHT_FOR,
-        0,
-        [TASK_PRODUCE_UNIT, TASK_BUILD_BUILDING],
-        lambda unit_type: new_situation[FIGHT_FOR][unit_type]
-        - old_situation[FIGHT_FOR][unit_type],
+
+def check_task(tasks, obs_dict, situation):
+    """Drop tasks that can't be done and move attacks on buildings the enemy lacks to the end."""
+    from .task2actions import (
+        TASK_HARVEST_MINERAL,
+        TASK_ATTACK_ENEMY,
+        TASK_DEPLOY_UNIT,
+        TASK_BUILD_BUILDING,
     )
 
-    process_tasks(
-        tasks,
-        ENEMY,
-        1,
-        [TASK_ATTACK_ENEMY],
-        lambda unit_type: old_situation[ENEMY][unit_type]
-        - new_situation[ENEMY][unit_type],
+    num_worker_with_resource = sum(
+        isinstance(unit, dict) and unit["type"] == "worker" and unit["resource_num"] > 0
+        for unit in obs_dict[FIGHT_FOR].values()
     )
-    tasks = check_task(tasks, obs_dict, situation)
-    return tasks, new_situation
+    has_base = situation[FIGHT_FOR]["base"] > 0
 
-
-def check_task(tasks, obs_dict, situation, aggressive=False):
-    from .task2actions import TASK_HARVEST_MINERAL, TASK_ATTACK_ENEMY
-
-    num_worker_with_resource = 0
-    for unit in obs_dict[FIGHT_FOR].values():
-        if isinstance(unit, dict) and unit["type"] == "worker":
-            if unit["resource_num"] > 0:
-                num_worker_with_resource += 1
-
-    for task in tasks[:]:
-        if task[0] == TASK_HARVEST_MINERAL:
-            is_exist_mine = (
-                obs_dict["units"][task[1]]
-                and obs_dict["units"][task[1]]["type"] == "resource"
-            )
-            is_exist_base = situation[FIGHT_FOR]["base"] > 0
-
-            if is_exist_base and (num_worker_with_resource > 0 or is_exist_mine):
-                num_worker_with_resource -= 1
-            else:
-                tasks.remove(task)
-        # TBD: Can we increase the priority of attacking buildings?
-        if task[0] == TASK_ATTACK_ENEMY and task[1][1] == "base":
-            if situation[ENEMY]["base"] <= 0:
-                tasks.remove(task)
-                tasks.append(task)
-            elif aggressive:
-                tasks.remove(task)
-                tasks.insert(0, task)
-        if task[0] == TASK_ATTACK_ENEMY and task[1][1] == "barrack":
-            if situation[ENEMY]["barrack"] <= 0:
-                tasks.remove(task)
-                tasks.append(task)
-            elif aggressive:
-                tasks.remove(task)
-                tasks.insert(0, task)
-    return tasks
+    checked, deferred = [], []
+    for task in tasks:
+        name, params = task
+        if name == TASK_HARVEST_MINERAL:
+            loc = params
+        elif name in (TASK_DEPLOY_UNIT, TASK_BUILD_BUILDING):
+            loc = params[1]
+        else:
+            loc = None
+        if loc is not None and loc not in obs_dict["units"]:
+            continue  # off the map
+        if name == TASK_HARVEST_MINERAL:
+            target = obs_dict["units"][loc]
+            is_mine = bool(target) and target["type"] == "resource"
+            if not has_base or not (num_worker_with_resource > 0 or is_mine):
+                continue
+            num_worker_with_resource -= 1
+        if (
+            name == TASK_ATTACK_ENEMY
+            and params[1] in BUILDING_SPACE
+            and situation[ENEMY][params[1]] <= 0
+        ):
+            deferred.append(task)
+            continue
+        checked.append(task)
+    return checked + deferred

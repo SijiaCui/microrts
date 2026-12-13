@@ -14,6 +14,7 @@ REFLECT_TEMPLATE: |
   ## Game Manual
   Here are the core rules and mechanics you need to follow: 
   This is a 2-player grid-based game where all units occupy 1x1 tiles. Each player controls units and can create more by spending a single resource type, which acts as money.
+  Locations are written as (row, col): row 0 is the north edge and column 0 is the west edge, so north/south change the row and east/west change the column.
 
   Here is the game units description:
   - Resource: A non-player unit that provides resources.
@@ -28,11 +29,11 @@ REFLECT_TEMPLATE: |
   Develop a winning task plan using allowed task space: 
 
   Here are the available tasks and their descriptions:
-  - [Harvest Mineral] (x, y): Assign one worker to harvest resources from the mineral field located at (x, y).
+  - [Harvest Mineral] (row, col): Assign one worker to harvest resources from the mineral field located at (row, col).
   - [Produce Unit] (unit_type, direction): Produce a unit of the specified type ("worker", "light", "heavy", or "ranged") in the specified direction ("north", "east", "south", or "west").
-  - [Build Building] (building_type, (x, y)): Build a building of the specified type ("base", "barrack") at the specified location (x, y).
-  - [Deploy Unit] (unit_type, (x, y)): Deploy a unit of the specified type to the specified location (x, y).
-  - [Attack Enemy] (unit_type, ENEMY_type): Use a unit of a specified type ("worker", "light", "heavy", or "ranged") to attack an enemy unit of a specified type ("worker", "light", "heavy", "ranged", "base", or "barrack").
+  - [Build Building] (building_type, (row, col)): Build a building of the specified type ("base", "barrack") at the specified location (row, col).
+  - [Deploy Unit] (unit_type, (row, col)): Deploy a unit of the specified type to the specified location (row, col).
+  - [Attack Enemy] (unit_type, enemy_type): Use a unit of a specified type ("worker", "light", "heavy", or "ranged") to attack an enemy unit of a specified type ("worker", "light", "heavy", "ranged", "base", or "barrack").
 
   Unless you can guarantee that we are safe enough for the next 200 time steps and the enemy will not create workers to invade, do not recommend building a barracks.
   

@@ -1,7 +1,5 @@
 import numpy as np
-from typing import List, Dict, Union, Tuple
-
-__all__ = ["script_mapping"]
+from typing import List, Dict, Tuple
 
 from .task2actions import (
     TASK_DEPLOY_UNIT,
@@ -55,7 +53,7 @@ def task_assign(
     assigned_units = []
     for unit in exist_units.values():
         if unit["type"] in UNIT_RANGE_MAPPING and unit["action"] == "noop":
-            # Auto Attack
+            # Auto attack: an idle unit with an enemy in range attacks it, even if it has a task
             target = auto_choose_target(unit, obs_dict, path_planner)
             if target:
                 unit["task_type"] = TASK_ATTACK_ENEMY
@@ -70,7 +68,7 @@ def assign_task_deploy_unit(
     exist_units: Dict,
     obs_dict: Dict,
     path_planner: path_planning,
-) -> Union[Dict, bool]:
+) -> Dict:
     # [Deploy Unit](unit_type, tgt_loc)
     closest_unit_id = -1
     min_path_len = 1e9
@@ -94,7 +92,7 @@ def assign_task_deploy_unit(
 
 def assign_task_harvest_mineral(
     task_params: List, exist_units: Dict, obs_dict: Dict, path_planner: path_planning
-) -> Union[Dict, bool]:
+) -> Dict:
     # [Harvest Mineral](mineral_loc)
     closest_unit_id = -1
     min_path_len = 1e9
@@ -121,7 +119,7 @@ def assign_task_harvest_mineral(
 
 def assign_task_build_building(
     task_params: List, exist_units: Dict, obs_dict: Dict, path_planner: path_planning
-) -> Union[Dict, bool]:
+) -> Dict:
     # [Build Building](building_type, building_loc)
     closest_unit_id = -1
     min_path_len = 1e9
@@ -148,7 +146,7 @@ def assign_task_produce_unit(
     exist_units: Dict,
     obs_dict: Dict,
     path_planner: path_planning,
-) -> Union[Dict, bool]:
+) -> Dict:
     # [Produce Unit](produce_type, direction)
     assigned = False
     unit_type = "base" if task_params[0] == "worker" else "barrack"
@@ -165,7 +163,7 @@ def assign_task_produce_unit(
 
 def assign_task_attack_enemy(
     task_params: List, exist_units: Dict, obs_dict: Dict, path_planner: path_planning
-) -> Union[Dict, bool]:
+) -> Dict:
     # [Attack Enemy](unit_type, enemy_type)
     closest_dist = {}
     enemy_locs = []
@@ -229,8 +227,7 @@ def script_mapping(
         obs_dict (Dict): observation dictionary
 
     Returns:
-        np.ndarray: action vectors
-        List[Dict]: updated assigned units
+        np.ndarray: action vectors, of shape [height * width, 7]
     """
     height = obs_dict["env"]["height"]
     width = obs_dict["env"]["width"]
@@ -308,7 +305,7 @@ def adapt_task_attack_enemy_params(unit, obs_dict, path_planner: path_planning):
         if isinstance(enemy, dict) and enemy["type"] == enemy_type:
             enemy_locs.append(enemy["location"])
     if len(enemy_locs) == 0:
-        return (unit_type, enemy_type, (0, 0), unit["location"])
+        return (unit_type, enemy_type, None, unit["location"])  # stay
     enemy_loc = path_planner.get_path_nearest(unit["location"], enemy_locs)
     if enemy_loc is None:
         return (unit_type, enemy_type, enemy_loc, unit["location"])  # stay
@@ -359,17 +356,14 @@ def get_direction_loc(unit, direction):
 
 
 def get_around_locs(loc, obs_dict):
+    """The on-map cells next to loc."""
     locs = [
         (loc[0] + 1, loc[1]),
         (loc[0] - 1, loc[1]),
         (loc[0], loc[1] + 1),
         (loc[0], loc[1] - 1),
     ]
-
-    for loc in locs[:]:
-        if loc not in obs_dict["units"]:
-            locs.remove(loc)
-    return locs
+    return [loc for loc in locs if loc in obs_dict["units"]]
 
 
 def compute_valid_map(obs_dict):
@@ -383,56 +377,20 @@ def compute_valid_map(obs_dict):
 
 
 def auto_choose_target(unit: dict, obs_dict: dict, path_planner: path_planning) -> dict:
-    """Auto choice target to attack.
-    If there is a target that can be killed, attack it.
-    Otherwise, randomly choose a target to attack.
+    """Choose an enemy in attack range, {} if none.
 
-    Args:
-        unit (dict): who to do the attack
-        obs_dict (dict): observation dict
-        path_planner (path_planning): path planner
-
-    Returns: chosen target
+    Prefer enemies this attack kills, then by type: heavy, light, ranged, worker, barrack, base.
     """
-    # 优先攻击可以杀死的重轻远工兵营基地
-    # 如果都不能一击毙命，则优先攻击重轻远工兵营基地
-    loc = unit["location"]
-    targets_locs = path_planner.get_locs_with_dist_to_tgt(
-        loc, UNIT_RANGE_MAPPING[unit["type"]]
+    in_range = path_planner.get_locs_with_dist_to_tgt(
+        unit["location"], UNIT_RANGE_MAPPING[unit["type"]]
     )
-
     targets = [
         obs_dict["units"][loc]
-        for loc in targets_locs
-        if loc in obs_dict["units"]
-        and obs_dict["units"][loc] != {}
-        and obs_dict["units"][loc]["owner"] == utils.ENEMY
+        for loc in in_range
+        if obs_dict["units"][loc] and obs_dict["units"][loc]["owner"] == utils.ENEMY
     ]
-
-    enemy_hp = np.array(
-        [
-            target["hp"]
-            for target in targets
-            if target != {} and target["owner"] == utils.ENEMY
-        ]
-    )
-    enemy_type = np.array(
-        [
-            target["type"]
-            for target in targets
-            if target != {} and target["owner"] == utils.ENEMY
-        ]
-    )
-
-    if len(enemy_hp) == 0:
+    if not targets:
         return {}
-    unit_damage = UNIT_DAMAGE_MAPPING[unit["type"]]
-    indices = np.where(enemy_hp <= unit_damage)[0]
-    priority_list = ["heavy", "light", "ranged", "worker", "barrack", "base"]
-
-    indices = indices if len(indices) > 0 else np.arange(len(targets))
-    for target_type in priority_list:
-        type_indices = np.where(enemy_type[indices] == target_type)[0]
-        if type_indices.size > 0:
-            return targets[indices[type_indices[0]]]
-    return targets[np.random.choice(len(targets))]
+    killable = [t for t in targets if t["hp"] <= UNIT_DAMAGE_MAPPING[unit["type"]]]
+    priority = ["heavy", "light", "ranged", "worker", "barrack", "base"]
+    return min(killable or targets, key=lambda t: priority.index(t["type"]))

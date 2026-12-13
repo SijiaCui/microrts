@@ -61,7 +61,7 @@ Rendering (`env.render()`) and video recording need a display; set `DISPLAY` (or
 - **Text → tasks**: the LLM answers with a task plan, and `parse_task(response)` extracts the valid tasks from it.
 - **Tasks → actions**: `script_mapping(env, tasks, obs_dict)` assigns each task to a unit and turns it into low-level action vectors with parameterized skills and path planning.
 
-The LLM must write its plan between `START OF TASK` and `END OF TASK`, one task per line. Tasks are executed in order, and each task is given to one unit:
+The LLM must write its plan between `START OF TASK` and `END OF TASK`, one task per line. Tasks are executed in order, and each task is given to one unit. Lines that are not a valid task are skipped, and so are tasks at locations off the map:
 
 ```plain text
 START OF TASK
@@ -73,11 +73,13 @@ END OF TASK
 
 | Task | Parameters |
 | --- | --- |
-| `[Harvest Mineral](x, y)` | a worker harvests the mineral field at (x, y) |
+| `[Harvest Mineral](row, col)` | a worker harvests the mineral field at (row, col) |
 | `[Produce Unit](unit_type, direction)` | `worker`, `light`, `heavy` or `ranged`; `north`, `east`, `south` or `west` |
-| `[Build Building](building_type, (x, y))` | `base` or `barrack` at (x, y) |
-| `[Deploy Unit](unit_type, (x, y))` | move a unit of that type to (x, y) |
+| `[Build Building](building_type, (row, col))` | `base` or `barrack` at (row, col) |
+| `[Deploy Unit](unit_type, (row, col))` | move a unit of that type to (row, col) |
 | `[Attack Enemy](unit_type, enemy_type)` | a unit of that type attacks an enemy `worker`, `light`, `heavy`, `ranged`, `base` or `barrack` |
+
+Locations are `(row, col)`, as in the observation text: row 0 is the north edge and column 0 the west edge.
 
 ### 🔁 Game Loop
 
@@ -118,7 +120,7 @@ for step in range(2000):
 env.close()
 ```
 
-For LLM vs LLM, use `num_selfplay_envs=2, num_bot_envs=0`, call `switch_fight_for("blue")` or `switch_fight_for("red")` before the interface calls for each side (both sides read `obs[0]`), and pass `np.array([blue_actions, red_actions])` to `env.step`. The interface prints each unit's task and action to stdout.
+For LLM vs LLM, use `num_selfplay_envs=2, num_bot_envs=0`, call `switch_fight_for("blue")` or `switch_fight_for("red")` before the interface calls for each side (both sides read `obs[0]`), keep a separate `situation` and task list for each side, and pass `np.array([blue_actions, red_actions])` to `env.step`. The interface prints each unit's task and action to stdout.
 
 ## 🏁 Run Matches
 
@@ -129,30 +131,35 @@ Run the scripts from the repository root. Defaults come from `configs/configs.ya
 python -m benchmark.aibot_vs_aibot --blue coacAI --red workerRushAI --map_index 3
 
 # LLM (blue) vs AI bot (red)
-python -m benchmark.llm_vs_aibot --blue gpt-4o --blue_prompt zero_shot --red coacAI --map_index 3
+python -m benchmark.llm_vs_aibot --blue Qwen/Qwen3-8B --blue_prompt zero_shot --red coacAI --map_index 3
 
 # LLM vs LLM
 python -m benchmark.llm_vs_llm --blue gpt-4o --blue_prompt zero_shot --red deepseek-chat --red_prompt zero_shot --map_index 3
 
 # Batch runs (edit the model and opponent lists first)
 bash benchmark/run.sh
+
+# Check an API key and endpoint
+python -m llm_agents.llm_agent Qwen/Qwen3-8B
 ```
 
-- **AI bots**: `randomBiasedAI`, `randomAI`, `passiveAI`, `workerRushAI`, `lightRushAI`, `coacAI`, `naiveMCTSAI` (and `mayari` against an LLM).
+- **AI bots**: `randomBiasedAI`, `randomAI`, `passiveAI`, `workerRushAI`, `lightRushAI`, `coacAI`, `naiveMCTSAI`, `mayari`.
 - **Prompts**: `zero_shot`, `few_shot`, `zero_shot_w_tips`, `few_shot_w_tips`, `few_shot_w_reflect`. All but `zero_shot` read `configs/prompts/<map>_few_shot.yaml`, which exists for `basesWorkers8x8` and `basesWorkers16x16`.
 - **LLMs**: the model name picks the client in `llm_agents/llm_agent.py`:
 
   | Model name contains | API settings |
   | --- | --- |
+  | `qwen` | [SiliconFlow](https://siliconflow.cn): `FLOW_API_KEY` (or `QWEN2_KEY`), `SILICONFLOW_BASE_URL` (optional). Qwen3 models run with thinking off. `Qwen2-72B-Instruct` uses `QWEN2_BASE`, `QWEN2_KEY` instead when `QWEN2_BASE` is set |
   | `gpt`, `o1` | `OPENAI_API_KEY`, `OPENAI_API_BASE` |
-  | `claude`, `gemini` | `OPENAI_API_KEY`, sent through `api.openai-proxy.org` |
   | `deepseek` | `DEEPSEEK_API_KEY` |
-  | `qwen` | `Qwen2-72B-Instruct` with `QWEN2_BASE`, `QWEN2_KEY` |
+  | `claude`, `gemini` | `OPENAI_API_KEY`, sent through `api.openai-proxy.org` (needs `uv sync --extra all-llm`) |
 
-- The LLM asks for a new plan every `--tasks_update_interval` steps (default 100). If its reply has no usable task list, its units get no new tasks until the next plan.
+  The default (`configs/configs.yaml`) is `Qwen/Qwen3-8B` against `coacAI`.
+
+- The LLM asks for a new plan every `--tasks_update_interval` steps (default 100). If the API call fails or the reply has no usable task list, its units get no new tasks until the next plan; the error is in `run.log`.
 - A game ends when one side is destroyed or after `--max_steps` steps (a draw).
 
-Each game writes `runs_<...>/<blue>_vs_<red>/<map>_<i>/`, with `configs.yaml` (the arguments) and `run.log` (prompts, LLM replies, per-step unit actions, the winner and the game statistics). Add `--save_replay` to save a self-contained browser-viewable `replay.html` (synced with LLM plans, works on macOS without a display or FFmpeg). Add `--record_video` to also save a video of the game (needs a display and FFmpeg).
+Each game writes a new folder and prints its path: `runs_rule_vs_rule/<blue>_vs_<red>/`, `runs_<model>_vs_rule/<prompt>_vs_<bot>/` or `runs_llm_vs_llm/<blue>-<prompt>_vs_<red>-<prompt>/`, then `<map>_<i>/`, with `configs.yaml` (the arguments) and `run.log` (prompts, LLM replies, per-step unit actions, the winner and the game statistics). Add `--save_replay` to save a self-contained browser-viewable `replay.html` (synced with LLM plans, works on macOS without a display or FFmpeg). Add `--record_video` to also save a video of the game (needs a display and FFmpeg).
 
 ## 📊 Evaluate
 
@@ -162,8 +169,8 @@ python -m benchmark.extract_results runs_gpt-4o_vs_rule
 
 This reads every `run.log` in the folder and writes `runs_gpt-4o_vs_rule/results.log` (or a file given as the second argument):
 
-- **Matches Overview**: for each match (`<blue> vs <red>`), the winner of each round and the total points, counting +1 for a blue win, -1 for a red win and 0 for a draw.
-- **Matches Details**: for each round, the end step and both sides' statistics from `benchmark/metric.py`: unit production, unit kills, unit losses, damage dealt, damage taken, resources spent and resources harvested.
+- **Matches Overview**: for each match (`<blue> vs <red>`), the winner of each game and the total points, counting +1 for a blue win, -1 for a red win and 0 for a draw.
+- **Matches Details**: for each game, the end step and both sides' statistics from `benchmark/metric.py`: unit production, unit kills, unit losses, damage dealt, damage taken, resources spent and resources harvested.
 
 Games that crashed have no result line in `run.log` and are not counted.
 
@@ -193,9 +200,10 @@ Games that crashed have no result line in `run.log` and are not counted.
   - llm_vs_aibot.py  # LLM vs rule-based AI bot
   - llm_vs_llm.py  # LLM vs LLM
   - run.sh  # batch runs
+  - replay.py  # self-contained HTML replay (--save_replay)
   - metric.py  # per-game statistics
   - extract_results.py  # results report from run logs
-  - utils.py  # map list and command-line arguments
+  - utils.py  # map and bot lists, command-line arguments, the game loop shared by the scripts
 - build.sh  # Compiling Java microRTS
 - pyproject.toml
 - uv.lock

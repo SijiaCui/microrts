@@ -140,6 +140,7 @@ slider.max = Math.max(0, frames.length - 1);
 let idx = 0;
 let playing = false;
 let timer = null;
+let llmSide = null;  // side whose plans are shown; null = the latest plan of any side
 
 if (llmEvents.length > 0) {
   document.getElementById("llmCard").style.display = "block";
@@ -150,6 +151,7 @@ if (llmEvents.length > 0) {
     b.dataset.i = i;
     b.textContent = `t=${ev.t} (${ev.side})`;
     b.onclick = () => {
+      llmSide = ev.side;
       const target = frames.findIndex(f => f.t >= ev.t);
       if (target >= 0) { idx = target; render(); }
     };
@@ -256,7 +258,7 @@ function updateLLM(t) {
   if (llmEvents.length === 0) return;
   let active = -1;
   for (let i = 0; i < llmEvents.length; i++) {
-    if (llmEvents[i].t <= t) active = i;
+    if (llmEvents[i].t <= t && (!llmSide || llmEvents[i].side === llmSide)) active = i;
   }
   document.querySelectorAll(".llm-tab").forEach(el => {
     el.classList.toggle("active", Number(el.dataset.i) === active);

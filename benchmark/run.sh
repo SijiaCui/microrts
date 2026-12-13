@@ -1,152 +1,45 @@
 #!/bin/bash
+# Batch runs. Edit the lists below, then: bash benchmark/run.sh
+# Summarize afterwards with: python -m benchmark.extract_results runs_<model>_vs_rule
 
-rules_team=("randomBiasedAI" "lightRushAI" "naiveMCTSAI" "workerRushAI" "coacAI")
-llm_team=("zero_shot" "zero_shot_w_tips" "few_shot" "few_shot_w_tips")
+models=("Qwen/Qwen3-8B")
+prompts=("zero_shot" "zero_shot_w_tips" "few_shot" "few_shot_w_tips")
+bots=("randomBiasedAI" "lightRushAI" "naiveMCTSAI" "workerRushAI" "coacAI")
+rounds=5
+map_index=3  # see CHOSEN_MAPS in benchmark/utils.py
 
-
-# # Rule vs Rule
-# for blue in "${rules_team[@]}"; do
-#     for red in "${rules_team[@]}"; do
-#         for i in $(seq 1 5); do
-#             echo "[Rule vs Rule] $blue vs $red (round $i)"
-#             python -m benchmark.aibot_vs_aibot --red "$red"  --blue "$blue"
-#         done
-#     done
-# done
-
-
-# ====================
-#         Qwen
-# ====================
-
-# LLM vs Rule
-# for i in $(seq 1 5); do
-#     for blue in "${llm_team[@]}"; do
-#         for red in "${rules_team[@]}"; do
-#             echo "[Qwen vs Rule] $blue vs $red (round $i)"
-#             python -m benchmark.llm_vs_aibot --red "$red" --blue_prompt "$blue" --blue "Qwen2-72B-Instruct"
-#         done
-#     done
-# done
-
-# ====================
-#      gpt-4o-mini
-# ====================
-
-# LLM vs Rule
-# for i in $(seq 1 5); do
-#     for blue in "${llm_team[@]}"; do
-#         for red in "${rules_team[@]}"; do
-#             echo "[gpt-4o-mini vs Rule] $blue vs $red (round $i)"
-#             python -m benchmark.llm_vs_aibot --red "$red" --blue_prompt "$blue" --blue "gpt-4o-mini"
-#         done
-#     done
-# done
-
-
-# ====================
-#        gpt-4o
-# ====================
-
-# LLM vs Rule
-# for i in $(seq 1 5); do
-#     for blue in "${llm_team[@]}"; do
-#         for red in "${rules_team[@]}"; do
-#             echo "[gpt-4o vs Rule] $blue vs $red (round $i)"
-#             python -m benchmark.llm_vs_aibot --red "$red" --blue_prompt "$blue" --blue "gpt-4o"
-#         done
-#     done
-# done
-
-
-# # ====================
-# #      DeepSeek
-# # ====================
-
-# # LLM vs Rule
-# for i in $(seq 1 5); do
-#     for blue in "${llm_team[@]}"; do
-#         for red in "${rules_team[@]}"; do
-#             echo "[DeepSeek vs Rule] $blue vs $red (round $i)"
-#             python -m benchmark.llm_vs_aibot --red "$red" --blue_prompt "$blue" --blue "deepseek-chat"
-#         done
-#     done
-# done
-
-
-# # ====================
-# #   Gemini 1.5 Flash
-# # ====================
-
-# LLM vs Rule
-for i in $(seq 1 5); do
-    for blue in "${llm_team[@]}"; do
-        for red in "${rules_team[@]}"; do
-            echo "[Gemini 1.5 Flash vs Rule] $blue vs $red (round $i)"
-            python -m benchmark.llm_vs_aibot --red "$red" --blue_prompt "$blue" --blue "gemini-1.5-flash-002"
+# LLM vs AI bot
+for model in "${models[@]}"; do
+    for i in $(seq 1 $rounds); do
+        for prompt in "${prompts[@]}"; do
+            for bot in "${bots[@]}"; do
+                echo "[$model ($prompt) vs $bot] round $i"
+                python -m benchmark.llm_vs_aibot --blue "$model" --blue_prompt "$prompt" --red "$bot" --map_index $map_index
+            done
         done
     done
 done
 
-
-# # ====================
-# #  Claude 3.5 Sonnet
-# # ====================
-
-# LLM vs Rule
-for i in $(seq 1 5); do
-    for blue in "${llm_team[@]}"; do
-        for red in "${rules_team[@]}"; do
-            echo "[Claude 3.5 Sonnet vs Rule] $blue vs $red (round $i)"
-            python -m benchmark.llm_vs_aibot --red "$red" --blue_prompt "$blue" --blue "claude-3-5-sonnet-20240620"
-        done
-    done
-done
-
-
-# ====================
-#     LLM vs LLM
-# ====================
-# llms=("Qwen2-72B-Instruct" "deepseek-chat" "gpt-4o-mini" "gpt-4o" "claude-3-5-sonnet-20240620" "claude-3-haiku-20240307" "gemini-1.5-flash-002" "gpt-3.5-turbo")
-# new_llms=("o1-mini")
-
-# for i in $(seq 1 5); do
-#     for blue in "${llms[@]}"; do
-#         for red in "${new_llms[@]}"; do
-#             echo "[LLM vs LLM] $blue vs $red (round $i)"
-#             python -m benchmark.llm_vs_llm --red "$red" --blue "$blue" --blue_prompt "zero_shot" --red_prompt "zero_shot" --map_index 3 --max_steps 2000 --max_tokens 256 --tasks_update_interval 100
+# AI bot vs AI bot
+# for blue in "${bots[@]}"; do
+#     for red in "${bots[@]}"; do
+#         for i in $(seq 1 $rounds); do
+#             echo "[$blue vs $red] round $i"
+#             python -m benchmark.aibot_vs_aibot --blue "$blue" --red "$red" --map_index $map_index
 #         done
 #     done
 # done
 
-# for i in $(seq 1 5); do
-#     for blue in "${new_llms[@]}"; do
-#         for red in "${llms[@]}"; do
-#             echo "[LLM vs LLM] $blue vs $red (round $i)"
-#             python -m benchmark.llm_vs_llm --red "$red" --blue "$blue" --blue_prompt "zero_shot" --red_prompt "zero_shot" --map_index 3 --max_steps 2000 --max_tokens 256 --tasks_update_interval 100
-#         done
-#     done
-# done
-
-# for i in $(seq 1 5); do
-#     for blue in "${new_llms[@]}"; do
-#         for red in "${new_llms[@]}"; do
-#             echo "[LLM vs LLM] $blue vs $red (round $i)"
-#             python -m benchmark.llm_vs_llm --red "$red" --blue "$blue" --blue_prompt "zero_shot" --red_prompt "zero_shot" --map_index 3 --max_steps 2000 --max_tokens 256 --tasks_update_interval 100
-#         done
-#     done
-# done
-
-
-# ====================
-#   Method vs Method
-# ====================
-# Method vs Method
-# for i in $(seq 1 5); do
-#     for blue in "${llm_team[@]}"; do
-#         for red in "${llm_team[@]}"; do
-#             echo "[LLM vs LLM] $blue vs $red (round $i)"
-#             python -m benchmark.llm_vs_llm --red "Qwen2-72B-Instruct" --red_prompt "$red" --blue "Qwen2-72B-Instruct" --blue_prompt "$blue"
+# LLM vs LLM (every model and prompt against every other)
+# for i in $(seq 1 $rounds); do
+#     for blue in "${models[@]}"; do
+#         for red in "${models[@]}"; do
+#             for blue_prompt in "${prompts[@]}"; do
+#                 for red_prompt in "${prompts[@]}"; do
+#                     echo "[$blue ($blue_prompt) vs $red ($red_prompt)] round $i"
+#                     python -m benchmark.llm_vs_llm --blue "$blue" --blue_prompt "$blue_prompt" --red "$red" --red_prompt "$red_prompt" --map_index $map_index
+#                 done
+#             done
 #         done
 #     done
 # done

@@ -1,6 +1,11 @@
 import numpy as np
 
-from .utils import path_planning, get_direction
+from .utils import (
+    path_planning,
+    get_direction,
+    manhattan_distance,
+    DIRECTION_INDEX_MAPPING,
+)
 
 __all__ = [
     "TASK_DEPLOY_UNIT",
@@ -26,14 +31,6 @@ TASK_SPACE = [
     TASK_PRODUCE_UNIT,
     TASK_ATTACK_ENEMY,
 ]
-
-DIRECTION_STR_MAPPING = {
-    "0": "north",
-    "1": "east",
-    "2": "south",
-    "3": "west",
-}
-
 
 # ====================
 #        Tasks
@@ -114,6 +111,8 @@ def task_build_building(
     location = tuple(unit["location"])
     if location != tgt_loc:
         return move_to_loc(unit, tgt_loc, path_planner, action_mask)
+    if manhattan_distance(location, building_loc) != 1:
+        return noop(unit)  # no free cell next to the building site
     return produce(
         unit, get_direction(location, building_loc), building_type, action_mask
     )
@@ -169,32 +168,26 @@ def task_attack_enemy(
 def move_to_loc(
     unit: dict, tgt_loc: tuple, path_planner: path_planning, action_mask: np.ndarray
 ) -> np.ndarray:
-    if unit["location"] == tgt_loc:
+    _, direction = path_planner.get_shortest_path(tuple(unit["location"]), tgt_loc)
+    if direction is None:  # already there or unreachable
         return noop(unit)
-    direction = path_planner.get_shortest_path(tuple(unit["location"]), tgt_loc)[1]
-    if str(direction) in DIRECTION_STR_MAPPING:
-        return move(unit, DIRECTION_STR_MAPPING[str(direction)], action_mask)
-    return noop(unit)
+    return move(unit, direction, action_mask)
 
 
 # ====================
 #       Actions
 # ====================
 
+# Start of each part of a unit's action mask (78 values in all):
+# action type (6), move (4), harvest (4), return (4), produce direction (4),
+# produce type (7), attack target relative to the unit in a 7x7 square (49).
 ACTION_TYPE_1 = 0
-ACTION_TYPE_2 = 6
 MOVE_DIRECT_1 = 6
-MOVE_DIRECT_2 = 10
 HARVEST_DIRECT_1 = 10
-HARVEST_DIRECT_2 = 14
 RETURN_DIRECT_1 = 14
-RETURN_DIRECT_2 = 18
 PRODUCE_DIRECT_1 = 18
-PRODUCE_DIRECT_2 = 22
 PRODUCE_UNIT_1 = 22
-PRODUCE_UNIT_2 = 29
 ATTACK_PARAM_1 = 29
-ATTACK_PARAM_2 = 78
 
 ACTION_INDEX_MAPPING = {
     "noop": 0,
@@ -213,13 +206,6 @@ PRODUCE_UNIT_INDEX_MAPPING = {
     "light": 4,
     "heavy": 5,
     "ranged": 6,
-}
-
-DIRECTION_INDEX_MAPPING = {
-    "north": 0,
-    "east": 1,
-    "south": 2,
-    "west": 3,
 }
 
 
@@ -337,12 +323,13 @@ def attack(unit: dict, tgt_loc: tuple, action_mask: np.ndarray) -> np.ndarray:
 
     Return: action vector, shape of [7]
     """
-    unit_loc = tuple(unit["location"])
-    try:
-        tgt_relative_loc = (tgt_loc[0] - unit_loc[0] + 3) * 7 + (tgt_loc[1] - unit_loc[1] + 3)
-    except TypeError as e:
-        print(f"{e}\nunit={unit}\ntgt_loc={tgt_loc}")
+    if tgt_loc is None:
         return noop(unit)
+    d_row = tgt_loc[0] - unit["location"][0]
+    d_col = tgt_loc[1] - unit["location"][1]
+    if max(abs(d_row), abs(d_col)) > 3:  # outside the 7x7 attack square
+        return noop(unit)
+    tgt_relative_loc = (d_row + 3) * 7 + (d_col + 3)
     if (
         action_mask[ACTION_TYPE_1 + ACTION_INDEX_MAPPING["attack"]] == 0
         or action_mask[ATTACK_PARAM_1 + tgt_relative_loc] == 0

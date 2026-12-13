@@ -25,3 +25,5 @@ backup*/
 *.zip
 .venv/
 *.egg-info/
+
+tmp/

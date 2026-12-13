@@ -1,0 +1,99 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Purpose
+
+A microRTS environment for researching and benchmarking LLM agents in real-time strategy games (the base of PLAP / play-urts). Python drives the Java microRTS engine through JPype. An LLM plays by reading a text description of the game and writing a text task plan, which is then turned into per-unit actions by scripted skills.
+
+## Setup and commands
+
+```bash
+uv sync                      # core deps; extras: --extra all-llm (anthropic, gemini), --extra video
+bash build.sh                # compile Java microRTS -> gym_microrts/microrts/microrts.jar (needs a JDK; on macOS it falls back to Homebrew openjdk)
+```
+
+Always run scripts as modules from the repo root (`python -m benchmark.<script>`). Defaults come from `configs/configs.yaml`, and `--map_index` picks a map from `CHOSEN_MAPS` in `benchmark/utils.py`.
+
+```bash
+# Quick smoke test, no API key needed
+python -m benchmark.aibot_vs_aibot --blue coacAI --red workerRushAI --map_index 3 --max_steps 300
+
+python -m benchmark.llm_vs_aibot --blue Qwen/Qwen3-8B --blue_prompt zero_shot --red coacAI --map_index 3 [--save_replay]
+python -m benchmark.llm_vs_llm --blue <model> --blue_prompt zero_shot --red <model> --red_prompt zero_shot
+python -m benchmark.extract_results runs_<...>       # writes runs_<...>/results.log
+python -m llm_agents.llm_agent Qwen/Qwen3-8B         # check an API key and endpoint
+bash benchmark/run.sh                                # batch runs (edit its lists first)
+```
+
+There is no Python test suite and no linter config. The Java tests under `gym_microrts/microrts/test` are not wired into any workflow. To check a change, run a short match and read its `run.log`. To exercise the LLM path without an API key, replace `LLMAgent` in the runner module with a stub whose `run(obs_text)` returns a fixed plan, then call the runner's `main()`.
+
+## Architecture
+
+### Per-step pipeline (`run_game` in `benchmark/utils.py`)
+
+```
+for each LLM side:
+  switch_fight_for(side); obs_2_text(obs[0]) -> (obs_text, obs_dict)
+  every tasks_update_interval steps: LLMAgent.run(obs_text) -> parse_task -> check_task
+  other steps:                       update_tasks (drop finished tasks)
+  script_mapping(env, tasks, obs_dict) -> action array (H*W, 7)
+env.step(np.array(actions_of_all_llm_sides))
+```
+
+- All three runners call `run_game`. `agents` maps `"blue"`/`"red"` to an `LLMAgent`. Sides without an agent are AI bots inside the env, so bot vs bot passes `{}`.
+- Tasks persist between LLM calls. Each task is given to one unit.
+- Any unit that is idle and has an enemy in range attacks it, even if it has a task (`auto_choose_target` in `script_mapping.py`).
+
+### Environment (`gym_microrts/envs/plap_vec_env.py`)
+
+- `MicroRTSGridModePLAPVecEnv`: Python-controlled players, either against bots (`num_selfplay_envs=0, num_bot_envs=1, ai2s=[...]`) or in self-play (`num_selfplay_envs=2, num_bot_envs=0`). `MicroRTSBotPLAPVecEnv`: bot vs bot, ignores its actions.
+- An observation is `(planes [6, H, W], resources of both players)`. The planes are unit id, hp, resources, owner, type and current action.
+- Call `get_action_mask()` before every `step()`, because `step_async` uses the source-unit mask it stores.
+- `_start_jvm` starts the JVM once per process, with `microrts.jar` and the bot jars from `microrts/lib/bots/` on the classpath. JPype cannot restart it.
+- `_start_jvm` builds the jar only if it is missing or `autobuild=True`. After editing Java under `gym_microrts/microrts/src`, run `bash build.sh` again.
+- `vec_env.py` is the original microRTS-Py RL env (one-hot observations). Nothing in this repo uses it.
+
+### Grounding layer (`llm_interface/`)
+
+- **Which side is playing** is module-global state: `llm_interface.utils.FIGHT_FOR` / `ENEMY`, set by `switch_fight_for()`. All interface code reads it at call time as `utils.FIGHT_FOR`. Never use `from .utils import FIGHT_FOR`: that copies the value once and it won't change. Both sides read `obs[0]`. `script_mapping` picks action-mask index 0 or 1 based on `FIGHT_FOR`.
+- **Per-side state.** Each side needs its own task list and its own `situation` (the unit counts from `update_situation`). If two sides share one `situation`, the second side never detects its finished tasks.
+- **`obs_dict` shape**:
+  - `{"env": {height, width, resource: [...]}, "blue": {"resources": int, <unit_id>: unit, ...}, "red": {...}, "units": {(row, col): unit or {}}}`
+  - Player dicts mix the `"resources"` int with unit dicts, which is why the code filters with `isinstance(unit, dict)` everywhere.
+  - `script_mapping` writes `task_type` / `task_params` into the unit dicts. `obs_dict` is rebuilt every step.
+- **Coordinates** are `(row, col)` everywhere: in the observation text, in the prompts and in task parameters. North and south change the row. The flat action index is `row * width + col`.
+- **Tasks**:
+  - `task2actions.py` defines `TASK_SPACE`, the parameterized skills, and the low-level action encoders. The encoders return a noop whenever the action mask disallows the action.
+  - `script_mapping.py` assigns tasks to units (`ASSIGN_TASK_MAPPING`) and adapts parameters to the current map (`ADAPT_TASK_PARAMS_MAPPING`).
+  - `utils.py` has BFS `path_planning`, `parse_task`/`params_valid`, and the bookkeeping:
+    - `parse_task` skips any line that is not a valid task.
+    - `check_task` drops off-map and infeasible harvest tasks, and moves attacks on buildings the enemy lacks to the end.
+    - `update_tasks` drops produce/build tasks when our unit count of that type rises, and attack tasks when the enemy's count drops.
+  - A new task type has to be added to all of these, and to the prompts.
+
+### LLM layer (`llm_agents/`)
+
+- `make_llm` picks a client by substring of the model name, checked in order:
+  - `qwen` goes to SiliconFlow, keyed by `FLOW_API_KEY`. `Qwen2-72B-Instruct` uses `QWEN2_BASE` instead when that is set. Qwen3 models are sent `enable_thinking=False`.
+  - `gpt` / `o1` use `OPENAI_API_BASE` / `OPENAI_API_KEY`.
+  - `deepseek` uses `DEEPSEEK_API_KEY`.
+  - `claude` / `gemini` go through `api.openai-proxy.org` with `OPENAI_API_KEY` and need the `all-llm` extra.
+  - Any other name raises `ValueError`.
+- `LLMAgent.run` catches every exception and returns it as the string `"LLM response error: ..."`. That reply parses to no tasks, so a bad key or endpoint shows up only in `run.log`; nothing crashes.
+- Prompts:
+  - `PROMPT_TEMPLATES` in `llm_agents/prompts.py` are `str.format` strings built from sections of `configs/prompts/base_template.yaml`. Literal braces in the templates must be written as `{{ }}`.
+  - Every prompt mode except `zero_shot` loads `configs/prompts/<map_name>_few_shot.yaml` (`EXAMPLES`, `TIPS`) when the agent is created. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`.
+  - `few_shot_w_reflect` makes an extra LLM call for every plan, to pick tips.
+- Changing the prompt YAML changes the benchmark. Results from before and after a change are not comparable.
+
+### Runs, logs, evaluation (`benchmark/`)
+
+- `make_run_dir` creates `runs_<...>/<match>/<map>_<i>/` with `configs.yaml`. Slashes in model names become dashes.
+- `run_game` redirects stdout to `run.log` in that folder, so any `print` inside the game goes to the log, not the terminal. At the end it prints `<winner> | <run_dir>` to the terminal.
+- `extract_results.py` parses the tail of each `run.log`, so keep these formats stable:
+  - the last `Game over at N step! The winner is blue|red <name>` (or `Draw!`) line
+  - the `Metric.display()` table printed after it
+  - It still scores older logs whose winner line has no side, by matching the `<blue>_vs_<red>` folder name.
+- `replay.py` (`--save_replay`) embeds the JSON of the frames and the LLM plans into one HTML template string, replacing `__REPLAY_DATA__`. It needs no display or FFmpeg. `--record_video` needs both.
+- `runs_*` directories and `tmp/` are gitignored.

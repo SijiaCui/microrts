@@ -4,72 +4,50 @@ RESOURCES_COST_MAP = {
     "heavy": 2,
     "ranged": 2,
     "base": 10,
-    "barrack": 5
+    "barrack": 5,
 }
 
-UNIT_HP_MAP = {
-    "worker": 1,
-    "light": 4,
-    "heavy": 4,
-    "ranged": 1,
-    "base": 10,
-    "barrack": 4
-}
+METRICS = [
+    "unit_production",
+    "unit_kills",
+    "unit_losses",
+    "damage_dealt",
+    "damage_taken",
+    "resources_spent",
+    "resources_harvested",
+]
+
 
 class Metric:
+    """Per-game statistics of both sides, updated from consecutive obs_dicts."""
 
     def __init__(self, obs_dict):
-        self.metric = {
-            "blue": {
-                "unit_production": 0,
-                "unit_kills": 0,
-                "unit_losses": 0,
-                "damage_dealt": 0,
-                "damage_taken": 0,
-                "resources_spent": 0,
-                "resources_harvested": 0,
-            },
-            "red": {
-                "unit_production": 0,
-                "unit_kills": 0,
-                "unit_losses": 0,
-                "damage_dealt": 0,
-                "damage_taken": 0,
-                "resources_spent": 0,
-                "resources_harvested": 0,
-            },
-        }
-        self.init_resources = [obs_dict["blue"]["resources"], obs_dict["red"]["resources"]]
+        self.metric = {side: dict.fromkeys(METRICS, 0) for side in ("blue", "red")}
+        self.init_resources = {side: obs_dict[side]["resources"] for side in ("blue", "red")}
 
     def update(self, new_obs: dict, old_obs: dict):
-        for owner in ["blue", "red"]:
-            self._update_metric(new_obs, old_obs, owner)
-        self.metric["blue"]["damage_dealt"] = self.metric["red"]["damage_taken"]
-        self.metric["red"]["damage_dealt"] = self.metric["blue"]["damage_taken"]
-        self.metric["blue"]["unit_kills"] = self.metric["red"]["unit_losses"]
-        self.metric["red"]["unit_kills"] = self.metric["blue"]["unit_losses"]
+        for side in ("blue", "red"):
+            new_units = {k: u for k, u in new_obs[side].items() if k != "resources"}
+            old_units = {k: u for k, u in old_obs[side].items() if k != "resources"}
+            m = self.metric[side]
+            for unit_id, unit in new_units.items():
+                if unit_id in old_units:
+                    m["damage_taken"] += old_units[unit_id]["hp"] - unit["hp"]
+                else:  # new unit
+                    m["unit_production"] += 1
+                    m["resources_spent"] += RESOURCES_COST_MAP[unit["type"]]
+            lost = [u for k, u in old_units.items() if k not in new_units]
+            m["damage_taken"] += sum(u["hp"] for u in lost)
+            m["unit_losses"] += len(lost)
+            m["resources_harvested"] = (
+                new_obs[side]["resources"] + m["resources_spent"] - self.init_resources[side]
+            )
+        for side, enemy in (("blue", "red"), ("red", "blue")):
+            self.metric[side]["damage_dealt"] = self.metric[enemy]["damage_taken"]
+            self.metric[side]["unit_kills"] = self.metric[enemy]["unit_losses"]
 
-    def _update_metric(self, new_obs: dict, old_obs: dict, owner: str):
-        for unit_id, unit in new_obs[owner].items():
-            if unit_id == "resources":
-                continue
-            if unit_id not in old_obs[owner]:  # unit create
-                self.metric[owner]["unit_production"] += 1
-                self.metric[owner]["resources_spent"] += RESOURCES_COST_MAP[unit["type"]]
-            else:  # unit alive
-                self.metric[owner]["damage_taken"] += old_obs[owner][unit_id]["hp"] - unit["hp"]
-        loss_units = [unit_id for unit_id in old_obs[owner].keys() if unit_id not in new_obs[owner].keys()]
-        for unit_id in loss_units:
-            self.metric[owner]["damage_taken"] += old_obs[owner][unit_id]["hp"]
-        self.metric[owner]["unit_losses"] += len(loss_units)
-        self.metric[owner]["resources_harvested"] += new_obs[owner]["resources"] - old_obs[owner]["resources"]
-
-    def _update_resources(self, obs: dict):
-        self.metric["blue"]["resources_harvested"] = obs["blue"]["resources"] + self.metric["blue"]["resources_spent"] - self.init_resources[0]
-        self.metric["red"]["resources_harvested"] = obs["red"]["resources"] + self.metric["red"]["resources_spent"] - self.init_resources[1]
-
-    def display(self, obs: dict):
-        self._update_resources(obs)
+    def display(self):
+        """Print the table; extract_results reads its Blue and Red rows."""
         output = (f"{'Team':<12} {'Unit Production':<16} {'Unit Kills':<12} {'Unit Losses':<12} "
                 f"{'Damage Dealt':<14} {'Damage Taken':<14} {'Resources Spent':<16} {'Resources Harvested':<18}\n")
         output += "-" * 115 + "\n"
