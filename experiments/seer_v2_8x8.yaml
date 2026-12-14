@@ -1,0 +1,20 @@
+# SEER v2 (Layer 1+2, opponent-agnostic) on basesWorkers8x8: plan deduplication,
+# faster-win tie-break, same-side filter, pool deduplication, and spatial state/rush intent.
+# Same grid and args as seer_8x8 and qwen3_8b_thinking_cmp for clean ablation.
+# Run:  python -m benchmark.sweep experiments/seer_v2_8x8.yaml  (needs FLOW_API_KEY)
+# Plot: python -m benchmark.plot_batches runs/seer_8x8 runs/seer_v2_8x8 --baselines runs/qwen3_8b_thinking_cmp \
+#         --players Qwen/Qwen3-8B@few_shot Qwen/Qwen3-8B@few_shot_w_tips --out runs/seer_v2_8x8/self_improvement.png
+# The pool: runs/seer_v2_8x8/experience/Qwen-Qwen3-8B@seer_v2.jsonl
+
+blue: [Qwen/Qwen3-8B@seer_v2]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 4
+batches: 10
+jobs: 5
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256

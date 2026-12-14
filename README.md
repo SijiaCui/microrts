@@ -142,7 +142,7 @@ python -m llm_agents.llm Qwen/Qwen3-8B
 ```
 
 - **AI bots**: `randomBiasedAI`, `randomAI`, `passiveAI`, `workerRushAI`, `lightRushAI`, `coacAI`, `naiveMCTSAI`, `mayari`.
-- **Methods** (`llm_agents/methods.py`): `zero_shot`, `few_shot`, `zero_shot_w_tips`, `few_shot_w_tips`, `few_shot_w_reflect`, and `seer` / `seer_w_tips` / `seer_opp`, which recall plans from the player's own won games (`seer_opp`: only those against the current opponent) (see [docs/evaluation.md](docs/evaluation.md)). All but `zero_shot`, `seer`, and `seer_opp` need `configs/prompts/<map>_few_shot.yaml`, which exists for `basesWorkers8x8` and `basesWorkers16x16`.
+- **Methods** (`llm_agents/methods.py`): `zero_shot`, `few_shot`, `zero_shot_w_tips`, `few_shot_w_tips`, `few_shot_w_reflect`, and SEER variants `seer` / `seer_w_tips` / `seer_opp` / `seer_v2` / `seer_fb` / `seer_opp_fb`, which recall plans from the player's own won games (see [docs/evaluation.md](docs/evaluation.md)). Only `few_shot*`, `zero_shot_w_tips`, and `seer_w_tips` require `configs/prompts/<map>_few_shot.yaml`, which exists for `basesWorkers8x8` and `basesWorkers16x16`.
 - **LLMs**: the model name picks the client in `llm_agents/llm.py`. A missing key stops the run before the game starts:
 
   | Model name contains | API settings |

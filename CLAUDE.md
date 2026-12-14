@@ -78,11 +78,13 @@ env.step(np.array(actions_of_all_llm_sides))
 
 - **Methods** (`methods.py`): `METHODS` maps a method name to a class built as `Method(llm, map_name, method, **options)` with `run(obs_text) -> reply`. One agent plays the whole game, so a method can keep memory in `self`. `PromptAgent` makes one call per plan with the method's template; `ReflectAgent` overrides `choose_tips` to ask the LLM for tips first. To add a method, add a class and register it in `METHODS`; the CLI choices and the sweep pick it up from there.
   - `options` come from `agent_options` in `benchmark/utils.py` (the runners pass them; the sweep's pre-check passes none). Methods that don't use them ignore them.
-  - If an agent has `end_game(won, game)`, `run_game` calls it after the game, before the `Game over` line.
-- **SEER** (`seer`, `seer_w_tips`, `seer_opp`; `SeerAgent` and `experience.py`) learns across games:
+  - If an agent has `end_game(won, game, end_step=...)`, `run_game` calls it after the game, before the `Game over` line.
+- **SEER** (`seer`, `seer_w_tips`, `seer_opp`, `seer_v2`, `seer_fb`, `seer_opp_fb`; `SeerAgent` and `experience.py`) learns across games:
   - The plans of each won game are appended to the player's pool, `<experience_dir>/<player>.jsonl` (default `runs/<exp>/experience/`), under a file lock.
   - Before each plan it recalls the top 4 plans of the same map, at most one per game, by the mean of state similarity, task-signature coverage and intent match (side + enemy posture), and uses them as the few-shot examples.
-  - `seer_opp` loads only records whose `opponent` (the opponent's player label, from `agent_options`) is the current one.
+  - `seer_opp` / `seer_opp_fb` load only records whose `opponent` (the opponent's player label, from `agent_options`) is the current one.
+  - `seer_v2` adds plan-level deduplication, faster-win (`end_step`) tie-breaking, same-side filtering for stored records, pool deduplication, and spatial distances / rush posture in `s1` and `s3`.
+  - `seer_fb` / `seer_opp_fb` build on `seer_v2` by appending one compact `type: "outcome"` record per game (wins and losses) and adding hierarchical smoothed empirical win rate `u` as a 4th term (`0.30*s1 + 0.25*s2 + 0.25*s3 + 0.20*u`).
   - Recall keys are recomputed from the stored situation text (`parse_situation` reads the `obs2text` format), so changing them needs no pool migration.
   - The pool is read once, when the agent is created. With `--batch b` it loads only records of earlier batches; `--freeze_experience` never writes. Seeds are the map's few-shot examples, kept in memory and never written.
 - **Clients** (`llm.py`): `make_llm` picks a client by substring of the model name, checked in order:
@@ -94,7 +96,7 @@ env.step(np.array(actions_of_all_llm_sides))
 - A missing provider key raises at startup: `make_llm` never passes `api_key=None`, which would make the OpenAI SDK send `OPENAI_API_KEY` to that provider.
 - Prompts:
   - `PROMPT_TEMPLATES` in `llm_agents/prompts.py` are `str.format` strings built from sections of `configs/prompts/base_template.yaml`. Literal braces in the templates must be written as `{{ }}`.
-  - Every method except `zero_shot`, `seer`, and `seer_opp` requires `configs/prompts/<map_name>_few_shot.yaml` (`EXAMPLES`, `TIPS`) when the agent is created; `seer` and `seer_opp` use it as seeds if it exists. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`.
+  - Every method except `zero_shot`, `seer`, `seer_opp`, `seer_v2`, `seer_fb`, and `seer_opp_fb` requires `configs/prompts/<map_name>_few_shot.yaml` (`EXAMPLES`, `TIPS`) when the agent is created; those SEER methods use it as seeds if it exists. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`.
   - `few_shot_w_reflect` makes an extra LLM call for every plan, to pick tips.
 - Changing the prompt YAML changes the benchmark. Results from before and after a change are not comparable.
 
