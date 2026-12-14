@@ -19,22 +19,34 @@ from benchmark.extract_results import extract_results
 def collect(runs_dirs):
     rows = []
     for runs_dir in runs_dirs:
-        rows += extract_results(runs_dir)[0]
+        rows += extract_results(runs_dir, write=False)[0]
     return [game for game in outcomes(rows) if "@" in game["player"]]  # LLM players only
 
 
 def curves(games):
-    """{player: {batch: [games]}} of the games played in batches."""
+    """{label: {batch: [games]}} of the games played in batches.
+
+    Prefix with the experiment name if the same player appears in multiple experiments.
+    """
+    batched = [game for game in games if game["batch"] is not None]
+    exps_by_player = defaultdict(set)
+    for game in batched:
+        exps_by_player[game["player"]].add(game.get("experiment"))
     by_batch = defaultdict(lambda: defaultdict(list))
-    for game in games:
-        if game["batch"] is not None:
-            by_batch[game["player"]][game["batch"]].append(game)
+    for game in batched:
+        player = game["player"]
+        label = f"{game['experiment']}: {player}" if len(exps_by_player[player]) > 1 else player
+        by_batch[label][game["batch"]].append(game)
     return by_batch
 
 
-def smooth(values):
-    """Centered 3-point moving average, for the inner points: [(index, value)]."""
-    return [(i, sum(values[i - 1:i + 2]) / 3) for i in range(1, len(values) - 1)]
+def smooth(xs, ys):
+    """Centered 3-point moving average, for inner points with contiguous batches: [(x, value)]."""
+    return [
+        (xs[i], sum(ys[i - 1:i + 2]) / 3)
+        for i in range(1, len(xs) - 1)
+        if xs[i - 1] + 1 == xs[i] == xs[i + 1] - 1
+    ]
 
 
 def main():
@@ -45,6 +57,9 @@ def main():
     parser.add_argument("--title", default=None)
     parser.add_argument("--out", help="default: <first runs_dir>/self_improvement.png")
     opts = parser.parse_args()
+    for runs_dir in opts.runs_dirs + opts.baselines:
+        if not os.path.isdir(runs_dir):
+            parser.error(f"no such folder: {runs_dir}")
 
     by_batch = curves(collect(opts.runs_dirs))
     if not by_batch:
@@ -74,14 +89,15 @@ def main():
     import matplotlib.pyplot as plt
 
     fig, ax = plt.subplots(figsize=(12, 4.8))
-    colors = ["#d9654b", "#1565c0", "#2a9d8f", "#e9a23b"]
-    for (player, batches), color in zip(sorted(by_batch.items()), colors):
+    colors = ["#d9654b", "#1565c0", "#2a9d8f", "#e9a23b", "#8e44ad", "#16a085", "#c0392b", "#2c3e50"]
+    for i, (player, batches) in enumerate(sorted(by_batch.items())):
+        color = colors[i % len(colors)]
         xs = [b for b in batch_ids if b in batches]
         ys = [100 * mean(batches[b]) for b in xs]
         ax.plot(xs, ys, "-o", color=color, linewidth=2, label=player)
-        points = smooth(ys)
+        points = smooth(xs, ys)
         if points:
-            ax.plot([xs[i] for i, _ in points], [v for _, v in points], "--s", color="#3a7dbf"
+            ax.plot([x for x, _ in points], [v for _, v in points], "--s", color="#3a7dbf"
                     if len(by_batch) == 1 else color, alpha=1 if len(by_batch) == 1 else 0.6,
                     linewidth=2, label=f"{player} (smoothed)")
     markers = ["v", "s", "x", "o", "D", "^", "P", "*"]
@@ -100,6 +116,7 @@ def main():
                  + ", ".join(sorted(opponents)) + f" on {', '.join(sorted(maps))}", fontsize=10)
     fig.tight_layout()
     out = opts.out or os.path.join(opts.runs_dirs[0], "self_improvement.png")
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     fig.savefig(out, dpi=150)
     print(f"-> {out}")
 

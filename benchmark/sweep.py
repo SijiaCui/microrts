@@ -61,11 +61,16 @@ def arg_flags(args: dict) -> list:
 def make_batches(config: dict, exp: str) -> list:
     """The games of each batch, played one batch after another: [[(name, command)]]."""
     games = make_games(config, exp)
-    if not config.get("batches"):
+    if "batches" not in config or config["batches"] is None:
         return [games]
+    batches = config["batches"]
+    if isinstance(batches, bool) or not isinstance(batches, int) or batches < 1:
+        raise ValueError(f"batches must be a positive integer, got {batches!r}")
+    if "batch" in config.get("args", {}) or any("batch" in m for m in config.get("map_args", {}).values()):
+        raise ValueError("cannot set both batches and args.batch")
     return [
         [(f"{name} (batch {b})", [*command, "--batch", str(b)]) for name, command in games]
-        for b in range(1, config["batches"] + 1)
+        for b in range(1, batches + 1)
     ]
 
 
@@ -122,7 +127,14 @@ def main():
         print(f"{total} games" + (f" in {len(batches)} batches" if len(batches) > 1 else "") + f" -> runs/{exp}/")
         return
 
-    # fail now, not in every game, on a missing API key or a missing few-shot file
+    # fail now, not in every game, on a missing API key, few-shot file, or frozen experience_dir
+    base_args = config.get("args", {})
+    map_args = config.get("map_args", {})
+    for map_name in config["maps"]:
+        merged = {**base_args, **map_args.get(map_name, {})}
+        exp_dir = merged.get("experience_dir")
+        if merged.get("freeze_experience") and exp_dir and not os.path.isdir(exp_dir):
+            sys.exit(f"sweep: experience_dir not found: {exp_dir}")
     for player in sorted({p for p in config["blue"] + config["red"] if p not in AI_MAPPING}):
         model, _, method = player.partition("@")
         for map_name in config["maps"]:

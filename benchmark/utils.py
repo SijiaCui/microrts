@@ -122,7 +122,7 @@ def player_label(name: str, method: str = None) -> str:
 def agent_options(args, label: str, opponent: str) -> dict:
     """make_agent options from the CLI for player `label` against player `opponent`:
     its experience pool (SEER methods) and the opponent's label."""
-    directory = args.experience_dir or os.path.join("runs", args.exp, "experience")
+    directory = args.experience_dir or os.path.join("runs", args.exp.replace("/", "-"), "experience")
     return {
         "experience_path": os.path.join(directory, label.replace("/", "-") + ".jsonl"),
         "batch": args.batch,

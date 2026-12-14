@@ -24,6 +24,7 @@ def outcomes(rows):
         blue_score = (row["point"] + 1) / 2  # 1 win, 0.5 draw, 0 loss
         for side, enemy, score in (("blue", "red", blue_score), ("red", "blue", 1 - blue_score)):
             yield {
+                "experiment": row.get("experiment"),
                 "player": row[side],
                 "opponent": row[enemy],
                 "map": row["map"],

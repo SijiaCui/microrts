@@ -41,7 +41,8 @@ def run_batch(run_dir):
     """The sweep batch of a game (--batch in its configs.yaml), None if it has none."""
     try:
         with open(os.path.join(run_dir, "configs.yaml")) as f:
-            return (yaml.safe_load(f) or {}).get("batch")
+            data = yaml.safe_load(f)
+            return data.get("batch") if isinstance(data, dict) else None
     except (OSError, yaml.YAMLError):
         return None
 
@@ -73,8 +74,9 @@ def csv_row(experiment, match, blue, red, run, point, detail, llm_errors, batch=
     return row
 
 
-def extract_results(runs_dir):
-    """Write results.log and results.csv for every <blue>_vs_<red>/<map>_<i> game in runs_dir.
+def extract_results(runs_dir, write: bool = True):
+    """Read every <blue>_vs_<red>/<map>_<i> game in runs_dir, and optionally write
+    results.log and results.csv there (when write=True).
 
     Returns (rows, no_result): the results.csv rows, and the run folders without a result.
     """
@@ -99,30 +101,31 @@ def extract_results(runs_dir):
             rows.append(csv_row(experiment, match, blue, red, run, point, detail, errors, run_batch(run_dir)))
         matches[match.replace("_vs_", " vs ", 1)] = rounds
 
-    with open(os.path.join(runs_dir, "results.log"), "w") as f:
-        f.write("=" * 80 + "\n")
-        f.write(" " * 32 + "Matches Overview\n")
-        f.write("=" * 80 + "\n\n")
-        for match, rounds in matches.items():
-            f.write(f"{match} -> {sum(point for _, _, point, _ in rounds)}\n")
-            for run, winner, _, _ in rounds:
-                f.write(f"{run} winner: {winner}\n")
-            f.write("\n")
-        f.write("\n" + "=" * 80 + "\n")
-        f.write(" " * 32 + "Matches Details\n")
-        f.write("=" * 80 + "\n\n")
-        for match, rounds in matches.items():
-            f.write(match + "\n")
-            for run, _, _, detail in rounds:
-                f.write(f"{run} detail: \n{detail}\n")
+    if write:
+        with open(os.path.join(runs_dir, "results.log"), "w") as f:
+            f.write("=" * 80 + "\n")
+            f.write(" " * 32 + "Matches Overview\n")
+            f.write("=" * 80 + "\n\n")
+            for match, rounds in matches.items():
+                f.write(f"{match} -> {sum(point for _, _, point, _ in rounds)}\n")
+                for run, winner, _, _ in rounds:
+                    f.write(f"{run} winner: {winner}\n")
+                f.write("\n")
+            f.write("\n" + "=" * 80 + "\n")
+            f.write(" " * 32 + "Matches Details\n")
+            f.write("=" * 80 + "\n\n")
+            for match, rounds in matches.items():
+                f.write(match + "\n")
+                for run, _, _, detail in rounds:
+                    f.write(f"{run} detail: \n{detail}\n")
 
-    with open(os.path.join(runs_dir, "results.csv"), "w", newline="") as f:
-        fields = ["experiment", "match", "blue", "red", "map", "round", "batch", "winner", "point",
-                  "end_step", "llm_errors"]
-        fields += [f"{side}_{name}" for side in ("blue", "red") for name in METRICS]
-        writer = csv.DictWriter(f, fieldnames=fields)
-        writer.writeheader()
-        writer.writerows(rows)
+        with open(os.path.join(runs_dir, "results.csv"), "w", newline="") as f:
+            fields = ["experiment", "match", "blue", "red", "map", "round", "batch", "winner", "point",
+                      "end_step", "llm_errors"]
+            fields += [f"{side}_{name}" for side in ("blue", "red") for name in METRICS]
+            writer = csv.DictWriter(f, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(rows)
     return rows, no_result
 
 
