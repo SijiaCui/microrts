@@ -1,0 +1,15 @@
+# Zero-shot baseline on melee8x8Mixed6 (pure tactical combat: 2 light, 2 heavy, 2 ranged; no bases/workers).
+# No _few_shot.yaml exists for this map.
+# Run: python -m benchmark.sweep experiments/baselines_melee6.yaml  (needs FLOW_API_KEY)
+
+blue: [Qwen/Qwen3-8B@zero_shot]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [melee8x8Mixed6]
+rounds: 10
+jobs: 5
+
+args:
+  max_steps: 1000
+  tasks_update_interval: 50
+  temperature: 0.7
+  max_tokens: 256

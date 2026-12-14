@@ -1,0 +1,15 @@
+# SEER v2 (Layer 1+2, zero-seed) on melee8x8Mixed6 — completes melee ablation with seer / seer_fb / seer_eb.
+# Run: python -m benchmark.sweep experiments/seer_v2_melee6.yaml  (needs FLOW_API_KEY)
+
+blue: [Qwen/Qwen3-8B@seer_v2]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [melee8x8Mixed6]
+rounds: 4
+batches: 10
+jobs: 5
+
+args:
+  max_steps: 1000
+  tasks_update_interval: 50
+  temperature: 0.7
+  max_tokens: 256
