@@ -18,9 +18,10 @@ Prerequisites:
 # (numpy, JPype1, gymnasium, PyYAML, openai).
 uv sync
 
-# Optional extras for Anthropic / Gemini SDKs or video recording:
+# Optional extras for Anthropic / Gemini SDKs, video recording, or batch plotting:
 # uv sync --extra all-llm
 # uv sync --extra video
+# uv sync --extra plot
 
 # Compile Java microRTS into gym_microrts/microrts/microrts.jar.
 # The environments also auto-build this when `microrts.jar` is missing.
@@ -141,7 +142,7 @@ python -m llm_agents.llm Qwen/Qwen3-8B
 ```
 
 - **AI bots**: `randomBiasedAI`, `randomAI`, `passiveAI`, `workerRushAI`, `lightRushAI`, `coacAI`, `naiveMCTSAI`, `mayari`.
-- **Methods** (`llm_agents/methods.py`): `zero_shot`, `few_shot`, `zero_shot_w_tips`, `few_shot_w_tips`, `few_shot_w_reflect`, and `seer` / `seer_w_tips` / `seer_opp`, which recall plans from the player's own won games (`seer_opp`: only those against the current opponent) (see [docs/evaluation.md](docs/evaluation.md)). All but `zero_shot` and `seer` need `configs/prompts/<map>_few_shot.yaml`, which exists for `basesWorkers8x8` and `basesWorkers16x16`.
+- **Methods** (`llm_agents/methods.py`): `zero_shot`, `few_shot`, `zero_shot_w_tips`, `few_shot_w_tips`, `few_shot_w_reflect`, and `seer` / `seer_w_tips` / `seer_opp`, which recall plans from the player's own won games (`seer_opp`: only those against the current opponent) (see [docs/evaluation.md](docs/evaluation.md)). All but `zero_shot`, `seer`, and `seer_opp` need `configs/prompts/<map>_few_shot.yaml`, which exists for `basesWorkers8x8` and `basesWorkers16x16`.
 - **LLMs**: the model name picks the client in `llm_agents/llm.py`. A missing key stops the run before the game starts:
 
   | Model name contains | API settings |
@@ -203,9 +204,10 @@ This reads every `run.log` in the folders and writes:
   - a leaderboard: each player's wins, draws, losses and score (win 1, draw 0.5) on either side, with a 95% interval
   - a head-to-head table
   - scores by map
+  - scores by batch (for sweeps with `batches:`; plot with `python -m benchmark.plot_batches`)
   - mean game statistics
   - games with LLM API errors and games without a result, which are not counted
-- **results.csv**: one row per game, with the players, map, round, winner, end step, failed LLM calls and both sides' statistics, ready for e.g. pandas.
+- **results.csv**: one row per game, with the players, map, round, batch, winner, end step, failed LLM calls and both sides' statistics, ready for e.g. pandas.
 - **results.log**: the points of each `<blue> vs <red>` match from blue's side (+1 win, -1 loss, 0 draw) and each game's final statistics. `python -m benchmark.extract_results runs/<exp>` writes only this and the CSV.
 
 **[docs/evaluation.md](docs/evaluation.md)** is the evaluation guide:
@@ -230,6 +232,7 @@ This reads every `run.log` in the folders and writes:
   - task2actions.py  # parameterized skills
   - utils.py  # path planning, task parsing and task bookkeeping
 - llm_agents/  # LLM agents
+  - experience.py  # SEER experience pool and stepwise recall
   - llm.py  # LLM API clients
   - methods.py  # agent methods (prompting strategies), registered in METHODS
   - prompts.py  # prompt templates
@@ -243,8 +246,9 @@ This reads every `run.log` in the folders and writes:
   - sweep.py  # run an experiment YAML
   - replay.py  # self-contained HTML replay (--save_replay)
   - metric.py  # per-game statistics
-  - evaluate.py  # evaluation report (summary.md): leaderboard, head to head, by map
+  - evaluate.py  # evaluation report (summary.md): leaderboard, head to head, by map, by batch
   - extract_results.py  # results.log and results.csv from run logs
+  - plot_batches.py  # plot per-batch scores against baselines (--extra plot)
   - utils.py  # maps and bots, command-line arguments, the game loop shared by the scripts
 - experiments/  # experiment definitions (YAML)
 - docs/evaluation.md  # evaluation guide

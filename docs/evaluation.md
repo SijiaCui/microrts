@@ -67,14 +67,14 @@ A player is a bot name, or `model@method` for an LLM agent, e.g. `Qwen/Qwen3-8B@
 | `seer_w_tips` | recalled plans and tips | 1 |
 | `seer_opp` | like `seer`, but recalls only plans of games against the current opponent, whose name it is given | 1 |
 
-`few_shot`, `zero_shot_w_tips`, `few_shot_w_tips`, `few_shot_w_reflect` and `seer_w_tips` read their examples or tips from `configs/prompts/<map>_few_shot.yaml`. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`, so on any other map use `zero_shot` or `seer`. The sweep refuses an experiment that breaks this rule, before playing any game.
+`few_shot`, `zero_shot_w_tips`, `few_shot_w_tips`, `few_shot_w_reflect` and `seer_w_tips` read their examples or tips from `configs/prompts/<map>_few_shot.yaml`. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`, so on any other map use `zero_shot`, `seer`, or `seer_opp`. The sweep refuses an experiment that breaks this rule, before playing any game.
 
 **SEER** (`llm_agents/experience.py`) learns across games: the plans of every won game go into the player's experience pool, `runs/<exp>/experience/<player>.jsonl`. Before each plan, it scores every plan of the pool on the same map and puts the top 4 into the prompt as examples. The score is the mean of three parts:
 - **state similarity:** both sides' resources and unit counts, and the minerals left
 - **task coverage:** how many of the task kinds this game has used so far (e.g. `produce worker`, `attack worker->base`) the recalled plan's game had also used
 - **intent match:** the same side, and the same enemy posture (workers only, a barrack, or the main army unit type)
 
-At most one plan is recalled from each game. `seer_opp` keeps one pool too, but recalls only the plans of games against the current opponent (plus the seeds); every stored plan records its `opponent`. The pool starts from the map's few-shot examples, if there are any, otherwise empty. A game's `run.log` shows the pool size and the recalled plans with their scores. `--experience_dir` points at another pool to reuse it, and `--freeze_experience` recalls without adding to it.
+At most one plan is recalled from each game. `seer_opp` keeps one pool too, but recalls only the plans of games against the current opponent (plus the seeds); every stored plan records its `opponent` (older pools without an `opponent` field are skipped by `seer_opp`). The pool starts from the map's few-shot examples, if there are any, otherwise empty. A game's `run.log` shows the pool size and the recalled plans with their scores. `--experience_dir` points at another pool directory to reuse it (it looks up `<player>.jsonl`, so the player's model and method must match the file name), and `--freeze_experience` recalls without adding to it.
 
 The agent replans every `tasks_update_interval` steps, so with the defaults (`max_steps: 2000`, interval 100) a full game makes 20 plans per LLM side.
 
@@ -143,7 +143,7 @@ maps: [basesWorkers8x8]
 rounds: 20
 ```
 
-**Map generalization.** Use `zero_shot`, the only method that runs on every map:
+**Map generalization.** Use `zero_shot`, `seer`, or `seer_opp`, the methods that run on every map without a `_few_shot.yaml`:
 
 ```yaml
 blue: [Qwen/Qwen3-8B@zero_shot]
@@ -173,7 +173,7 @@ python -m benchmark.plot_batches runs/seer_8x8 [runs/seer_opp_8x8] --baselines r
 ```
 
 - A batch of 20 games scores within about ±0.2, so read the 3-point moving average and the overall score, not single batches.
-- To measure the learned pool without changing it, play more games with `args: {freeze_experience: true, experience_dir: runs/seer_8x8/experience}` in a new experiment.
+- To measure the learned pool without changing it, play more games with `args: {freeze_experience: true, experience_dir: runs/seer_8x8/experience}` in a new experiment, using the same `model@method` player name (whose pool file is `<player>.jsonl`).
 
 **Bot baselines.** `experiments/bot_baselines.yaml` plays every bot against every bot. It needs no API key.
 - Merge its folder with an LLM experiment (`python -m benchmark.evaluate runs/<llm_exp> runs/bot_baselines`).
@@ -181,7 +181,7 @@ python -m benchmark.plot_batches runs/seer_8x8 [runs/seer_opp_8x8] --baselines r
 
 ## Reading the report
 
-`summary.md` (`benchmark/evaluate.py`) has five parts.
+`summary.md` (`benchmark/evaluate.py`) has up to six parts.
 
 **Header:**
 - the experiments and the number of games
@@ -199,6 +199,8 @@ python -m benchmark.plot_batches runs/seer_8x8 [runs/seer_opp_8x8] --baselines r
 
 **By map.** Each player's score on each map. It appears only when there is more than one map.
 
+**By batch.** Each player's score in each sweep batch. It appears only for sweeps run with `batches:`. Plot it with `python -m benchmark.plot_batches`.
+
 **Game statistics.** The means per game for the player's own side:
 
 | Column | Meaning |
@@ -211,7 +213,7 @@ python -m benchmark.plot_batches runs/seer_8x8 [runs/seer_opp_8x8] --baselines r
 | `resources_harvested` | resources at the end + spent − resources at the start |
 
 **`results.csv`** has one row per game, for your own analysis (pandas, a spreadsheet):
-- `experiment`, `match`, `blue`, `red`, `map`, `round`
+- `experiment`, `match`, `blue`, `red`, `map`, `round`, `batch` (blank if not a batched sweep)
 - `winner` (blue / red / draw), `point` (+1 / −1 / 0 from blue's side)
 - `end_step`, `llm_errors` (plans whose LLM call failed)
 - `blue_*` and `red_*`, the statistics above for each side
@@ -243,5 +245,5 @@ python -m benchmark.plot_batches runs/seer_8x8 [runs/seer_opp_8x8] --baselines r
 
 - **A bot:** add its function from `gym_microrts/microrts_ai.py` to `AI_MAPPING` in `benchmark/utils.py`. A bot from a new jar also needs the jar in `gym_microrts/microrts/lib/bots/` and a function in `microrts_ai.py`.
 - **A method:** write a class with `run(obs_text) -> reply` in `llm_agents/methods.py` and add it to `METHODS`; see the module's docstring for the contract. It is then a valid `--blue_method` and can be used in experiments.
-- **A map:** put the map XML under `gym_microrts/microrts/maps/` and add it to `MAPS`. For methods other than `zero_shot`, also write `configs/prompts/<map>_few_shot.yaml` with `EXAMPLES` and `TIPS`.
+- **A map:** put the map XML under `gym_microrts/microrts/maps/` and add it to `MAPS`. For methods other than `zero_shot`, `seer`, and `seer_opp`, also write `configs/prompts/<map>_few_shot.yaml` with `EXAMPLES` and `TIPS`.
 - **A model provider:** add a branch to `make_llm` in `llm_agents/llm.py`.
