@@ -17,8 +17,14 @@ the current situation and puts the top k into the prompt as examples:
 
 At most one experience is recalled per game (and per unique plan in v2/fb). After a won
 game, its plans are appended to the player's pool, a JSONL file with one record per line.
-Feedback methods also append one compact outcome record per game (wins and losses). The
-pool starts from the map's few-shot examples, if any.
+Feedback methods also append one outcome record per game (wins and losses) with the
+situation and plan of each step. The pool starts from the map's few-shot examples, if any.
+
+Records keep raw text, and the keys of s1, s3 and u are recomputed from it on load, so
+changing parse_situation, state_vector or intent (e.g. RUSH_DIST) needs no pool migration.
+Two things are stored as computed: an experience's `signatures` (its game's task
+signatures so far, used by s2), and the keys of outcome steps written before steps kept
+their text. Changing signature() makes those stale.
 """
 import hashlib
 import json
@@ -221,11 +227,25 @@ def query(obs_text: str, used: set, spatial: bool = False) -> dict:
     return with_keys({"situation": obs_text, "signatures": sorted(used)}, spatial=spatial)
 
 
-def apply_utility(experiences: list, outcomes: list) -> None:
+def step_keys(step: dict, spatial: bool = False) -> tuple:
+    """(intent, plan_hash, plan_sigs) of an outcome step, keyed as with_keys keys an experience.
+
+    A step holds the situation and plan text, so its keys are recomputed with the current code
+    and always agree with the experiences'. Steps written before that hold only the keys of
+    their time (intent, plan_hash, sigs), which are used as stored.
+    """
+    if "situation" in step and "plan" in step:
+        situation = parse_situation(step["situation"])
+        return intent(situation, spatial=spatial), plan_hash(step["plan"]), plan_signatures(step["plan"])
+    return step["intent"], step["plan_hash"], tuple(step["sigs"])
+
+
+def apply_utility(experiences: list, outcomes: list, spatial: bool = False) -> None:
     """Attach smoothed empirical win-rate `utility` in (0, 1) to each experience from past outcomes.
 
     Each outcome game contributes at most once per (intent, plan_hash) and per (intent, plan_sigs),
     using hierarchical Beta smoothing: exact-plan wins/uses backed off to plan-signature win rate.
+    spatial must match the experiences' keys (with_keys).
     """
     plan_stats = defaultdict(lambda: [0, 0])  # (intent, plan_hash) -> [wins, games]
     sig_stats = defaultdict(lambda: [0, 0])   # (intent, plan_sigs) -> [wins, games]
@@ -233,8 +253,9 @@ def apply_utility(experiences: list, outcomes: list) -> None:
         won = 1 if outcome.get("won") else 0
         seen_plans, seen_sigs = set(), set()
         for step in outcome.get("steps", []):
-            key_p = (step["intent"], step["plan_hash"])
-            key_s = (step["intent"], tuple(step["sigs"]))
+            step_intent, step_hash, step_sigs = step_keys(step, spatial=spatial)
+            key_p = (step_intent, step_hash)
+            key_s = (step_intent, step_sigs)
             if key_p not in seen_plans:
                 seen_plans.add(key_p)
                 plan_stats[key_p][0] += won

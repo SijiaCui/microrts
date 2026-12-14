@@ -110,7 +110,7 @@ class SeerAgent:
         self.experiences = [exp.with_keys(record, spatial=self.v2) for record in seeds + stored]
         outcomes = self.pool.load_outcomes(map_name) if self.use_feedback else []
         if self.use_feedback:
-            exp.apply_utility(self.experiences, outcomes)
+            exp.apply_utility(self.experiences, outcomes, spatial=self.v2)
         self.pool_info = (
             f"Experience pool: {len(seeds)} seed + {len(stored)} stored plans"
             + (f" + {len(outcomes)} outcomes" if self.use_feedback else "")
@@ -121,8 +121,7 @@ class SeerAgent:
         )
         self.plans = 0  # plans made in this game
         self.history = []  # this game's plans with tasks, as pool records
-        self.step_outcomes = []  # unique (intent, plan_hash, sigs) executed in this game
-        self._seen_outcomes = set()
+        self.step_outcomes = []  # situation and plan of each plan with tasks (feedback methods)
         self.used = set()  # the task signatures this game has used
 
     def run(self, obs_text: str) -> str:
@@ -171,16 +170,8 @@ class SeerAgent:
                 "plan": plan_text,
                 "signatures": sorted(self.used),
             })
-            if self.use_feedback:
-                p_hash = exp.plan_hash(plan_text)
-                key = (current["intent"], p_hash)
-                if key not in self._seen_outcomes:
-                    self._seen_outcomes.add(key)
-                    self.step_outcomes.append({
-                        "intent": current["intent"],
-                        "plan_hash": p_hash,
-                        "sigs": sorted(plan_sigs),
-                    })
+            if self.use_feedback:  # raw text: apply_utility recomputes the keys and counts each once per game
+                self.step_outcomes.append({"situation": obs_text, "plan": plan_text})
         return response
 
     def end_game(self, won: bool, game: str, end_step: int = None) -> None:
@@ -210,7 +201,7 @@ class SeerAgent:
                 suffix = " + 1 outcome" if outcome_records else ""
                 print(f"Experience: added {len(exp_records)} plans{suffix} of this won game to {self.pool.path}")
             else:
-                print(f"Experience: recorded loss outcome ({len(self.step_outcomes)} unique plans) to {self.pool.path}")
+                print(f"Experience: recorded loss outcome ({len(self.step_outcomes)} plans) to {self.pool.path}")
         else:
             reason = "pool frozen or not saved" if to_add else "not won" if not won else "no plans"
             print(f"Experience: pool unchanged ({reason})")

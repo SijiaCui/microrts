@@ -119,12 +119,17 @@ def player_label(name: str, method: str = None) -> str:
     return name if method is None else f"{name}@{method}"
 
 
+def experience_path(exp: str, label: str, experience_dir: str = None) -> str:
+    """The pool file of player `label`: <experience_dir, default runs/<exp>/experience>/<label>.jsonl."""
+    directory = experience_dir or os.path.join("runs", exp.replace("/", "-"), "experience")
+    return os.path.join(directory, label.replace("/", "-") + ".jsonl")
+
+
 def agent_options(args, label: str, opponent: str) -> dict:
     """make_agent options from the CLI for player `label` against player `opponent`:
     its experience pool (SEER methods) and the opponent's label."""
-    directory = args.experience_dir or os.path.join("runs", args.exp.replace("/", "-"), "experience")
     return {
-        "experience_path": os.path.join(directory, label.replace("/", "-") + ".jsonl"),
+        "experience_path": experience_path(args.exp, label, args.experience_dir),
         "batch": args.batch,
         "freeze": args.freeze_experience,
         "opponent": opponent,

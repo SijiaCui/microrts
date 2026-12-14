@@ -1,6 +1,7 @@
 # SEER with same-opponent recall on basesWorkers8x8: like seer_8x8, but Qwen3-8B recalls
 # only the plans of its won games against the current opponent (plus the 2 few-shot seeds).
-# The agent is told who its opponent is; seer_8x8 mixes all opponents in one pool.
+# The agent gets the opponent's name only to filter its pool (the LLM is never told);
+# seer_8x8 mixes all opponents in one pool.
 # Run:  python -m benchmark.sweep experiments/seer_opp_8x8.yaml  (needs FLOW_API_KEY)
 # Plot: python -m benchmark.plot_batches runs/seer_8x8 runs/seer_opp_8x8 --baselines runs/qwen3_8b_thinking_cmp \
 #         --players Qwen/Qwen3-8B@few_shot Qwen/Qwen3-8B@few_shot_w_tips --out runs/seer_opp_8x8/self_improvement.png
