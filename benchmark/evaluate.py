@@ -27,6 +27,7 @@ def outcomes(rows):
                 "player": row[side],
                 "opponent": row[enemy],
                 "map": row["map"],
+                "batch": row.get("batch"),
                 "score": score,
                 "end_step": row["end_step"],
                 **{name: row[f"{side}_{name}"] for name in METRICS},
@@ -105,6 +106,16 @@ def summarize(rows, no_result):
         report += ["", "## By map", "", "Score of the player on each map (games).", ""]
         lines = [[p] + [cell([g for g in games[p] if g["map"] == m]) for m in maps] for p in players]
         report.append(table(["Player"] + maps, lines))
+
+    batches = sorted({g["batch"] for p in players for g in games[p] if g["batch"] is not None})
+    if batches:
+        batched = [p for p in players if any(g["batch"] is not None for g in games[p])]
+        report += ["", "## By batch", "",
+                   "Score of the player in each sweep batch (games). SEER players recall the "
+                   "experience of earlier batches, so a rising row is self-improvement. "
+                   "Plot it with `python -m benchmark.plot_batches`.", ""]
+        lines = [[p] + [cell([g for g in games[p] if g["batch"] == b]) for b in batches] for p in batched]
+        report.append(table(["Player"] + [f"batch {b}" for b in batches], lines))
 
     report += ["", "## Game statistics", "",
                "Mean per game, for the player's own side (benchmark/metric.py).", ""]

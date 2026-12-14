@@ -6,6 +6,8 @@ import csv
 import os
 import sys
 
+import yaml
+
 from benchmark.metric import METRICS
 
 
@@ -35,12 +37,21 @@ def get_result(run_dir, blue, red):
     return winner, 1 if blue in winner else -1 if red in winner else 0, detail, errors
 
 
+def run_batch(run_dir):
+    """The sweep batch of a game (--batch in its configs.yaml), None if it has none."""
+    try:
+        with open(os.path.join(run_dir, "configs.yaml")) as f:
+            return (yaml.safe_load(f) or {}).get("batch")
+    except (OSError, yaml.YAMLError):
+        return None
+
+
 def round_index(run: str) -> int:
     index = run.split("_")[-1]
     return int(index) if index.isdigit() else 0
 
 
-def csv_row(experiment, match, blue, red, run, point, detail, llm_errors) -> dict:
+def csv_row(experiment, match, blue, red, run, point, detail, llm_errors, batch=None) -> dict:
     """One results.csv row, from the game's "Game over" line and metric table."""
     map_name, _, round_ = run.rpartition("_")
     row = {
@@ -50,6 +61,7 @@ def csv_row(experiment, match, blue, red, run, point, detail, llm_errors) -> dic
         "red": red,
         "map": map_name,
         "round": round_,
+        "batch": batch,
         "winner": {1: "blue", -1: "red", 0: "draw"}[point],
         "point": point,
         "end_step": int(detail.split("Game over at ")[-1].split(" step")[0]),
@@ -84,7 +96,7 @@ def extract_results(runs_dir):
                 continue
             winner, point, detail, errors = result
             rounds.append((run, winner, point, detail))
-            rows.append(csv_row(experiment, match, blue, red, run, point, detail, errors))
+            rows.append(csv_row(experiment, match, blue, red, run, point, detail, errors, run_batch(run_dir)))
         matches[match.replace("_vs_", " vs ", 1)] = rounds
 
     with open(os.path.join(runs_dir, "results.log"), "w") as f:
@@ -105,8 +117,8 @@ def extract_results(runs_dir):
                 f.write(f"{run} detail: \n{detail}\n")
 
     with open(os.path.join(runs_dir, "results.csv"), "w", newline="") as f:
-        fields = ["experiment", "match", "blue", "red", "map", "round", "winner", "point", "end_step",
-                  "llm_errors"]
+        fields = ["experiment", "match", "blue", "red", "map", "round", "batch", "winner", "point",
+                  "end_step", "llm_errors"]
         fields += [f"{side}_{name}" for side in ("blue", "red") for name in METRICS]
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()

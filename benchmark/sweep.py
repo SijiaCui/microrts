@@ -5,7 +5,9 @@ python -m benchmark.sweep experiments/<name>.yaml [--dry_run]
 Games go to runs/<name>/; at the end the evaluation (benchmark/evaluate.py) is printed
 and written there as summary.md, next to results.log and results.csv.
 Running an experiment again adds rounds. A player is an AI bot name or model@method.
-See experiments/*.yaml for the format.
+With `batches: B`, all of that is played B times in a row, each batch starting when the
+previous one is over; games get --batch 1..B, so SEER players recall only experience from
+earlier batches. See experiments/*.yaml for the format.
 """
 import argparse
 import os
@@ -56,6 +58,17 @@ def arg_flags(args: dict) -> list:
     return flags
 
 
+def make_batches(config: dict, exp: str) -> list:
+    """The games of each batch, played one batch after another: [[(name, command)]]."""
+    games = make_games(config, exp)
+    if not config.get("batches"):
+        return [games]
+    return [
+        [(f"{name} (batch {b})", [*command, "--batch", str(b)]) for name, command in games]
+        for b in range(1, config["batches"] + 1)
+    ]
+
+
 def make_games(config: dict, exp: str) -> list:
     """(name, command) of every game in the experiment."""
     unknown = [m for m in config["maps"] if m not in MAPS]
@@ -97,14 +110,16 @@ def main():
         config = yaml.safe_load(f)
     exp = os.path.splitext(os.path.basename(opts.experiment))[0]
     try:
-        games = make_games(config, exp)
+        batches = make_batches(config, exp)
     except ValueError as e:
         sys.exit(f"sweep: {e}")
+    total = sum(len(games) for games in batches)
 
     if opts.dry_run:
-        for _, command in games:
-            print(shlex.join(command))
-        print(f"{len(games)} games -> runs/{exp}/")
+        for games in batches:
+            for _, command in games:
+                print(shlex.join(command))
+        print(f"{total} games" + (f" in {len(batches)} batches" if len(batches) > 1 else "") + f" -> runs/{exp}/")
         return
 
     # fail now, not in every game, on a missing API key or a missing few-shot file
@@ -116,20 +131,22 @@ def main():
             except Exception as e:
                 sys.exit(f"sweep: {player} on {map_name}: {e}")
 
-    failures = 0
+    failures = done = 0
     with ThreadPoolExecutor(config.get("jobs", 1)) as pool:
-        futures = {pool.submit(play, command): name for name, command in games}
-        for k, future in enumerate(as_completed(futures), 1):
-            ok, line = future.result()
-            failures += not ok
-            print(f"[{k}/{len(games)}] {futures[future]}: {line if ok else 'FAILED ' + line}", flush=True)
+        for games in batches:  # a batch starts when the previous one is over
+            futures = {pool.submit(play, command): name for name, command in games}
+            for future in as_completed(futures):
+                ok, line = future.result()
+                failures += not ok
+                done += 1
+                print(f"[{done}/{total}] {futures[future]}: {line if ok else 'FAILED ' + line}", flush=True)
 
     runs_dir = os.path.join("runs", exp)
     if os.path.isdir(runs_dir):
         print("\n" + evaluate([runs_dir], os.path.join(runs_dir, "summary.md")))
         print(f"-> {runs_dir}/summary.md, results.csv, results.log")
     if failures:
-        sys.exit(f"{failures} of {len(games)} games failed")
+        sys.exit(f"{failures} of {total} games failed")
 
 
 if __name__ == "__main__":
