@@ -123,10 +123,11 @@ class path_planning:
 # ====================
 
 
-def parse_task(text: str) -> list:
+def parse_task(text: str, verbose: bool = True) -> list:
     """Extract the valid (task, params) pairs between START OF TASK and END OF TASK.
 
     Lines that are not a valid task are skipped. Returns [] if there is no task list.
+    verbose prints the parsed tasks (to run.log).
     """
     from .task2actions import TASK_SPACE
 
@@ -147,9 +148,10 @@ def parse_task(text: str) -> list:
                 continue
             if valid:
                 tasks.append((task, params))
-    print("Parsed Tasks from LLM's Respond:")
-    for task, params in tasks:
-        print(task, params)
+    if verbose:
+        print("Parsed Tasks from LLM's Respond:")
+        for task, params in tasks:
+            print(task, params)
     return tasks
 
 

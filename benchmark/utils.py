@@ -103,12 +103,32 @@ def load_args():
     # output: runs/<exp>/
     parser.add_argument("--exp", type=str, default=config["exp"])
 
+    # experience pool of SEER methods: <experience_dir>/<player>.jsonl
+    parser.add_argument("--experience_dir", type=str, default=None,
+                        help="default runs/<exp>/experience; point it at another pool to reuse it")
+    parser.add_argument("--freeze_experience", action=argparse.BooleanOptionalAction, default=False,
+                        help="recall from the pool but never add to it")
+    parser.add_argument("--batch", type=int, default=None,
+                        help="set by sweep batches: recall only experience from earlier batches")
+
     return parser.parse_args()
 
 
 def player_label(name: str, method: str = None) -> str:
     """How a player is named in run folders, logs and sweeps: a bot name, or model@method."""
     return name if method is None else f"{name}@{method}"
+
+
+def agent_options(args, label: str, opponent: str) -> dict:
+    """make_agent options from the CLI for player `label` against player `opponent`:
+    its experience pool (SEER methods) and the opponent's label."""
+    directory = args.experience_dir or os.path.join("runs", args.exp, "experience")
+    return {
+        "experience_path": os.path.join(directory, label.replace("/", "-") + ".jsonl"),
+        "batch": args.batch,
+        "freeze": args.freeze_experience,
+        "opponent": opponent,
+    }
 
 
 def make_run_dir(args, blue: str, red: str) -> str:
@@ -196,8 +216,6 @@ def run_game(env, agents: dict, args, run_dir: str, blue: str, red: str, map_pat
                 break
 
         env.close()
-        # extract_results reads the "Game over" line and the metric table after it
-        print("\n")
         # microRTS also gives blue -1 when both sides lose their last units on the same step
         red_alive = any(isinstance(unit, dict) for unit in obs_dict["red"].values())
         winner = (
@@ -205,6 +223,14 @@ def run_game(env, agents: dict, args, run_dir: str, blue: str, red: str, map_pat
             else f"red {red}" if reward[0] < 0 and red_alive
             else "draw"
         )
+        for side, agent in agents.items():  # e.g. SEER adds a won game to its experience
+            if hasattr(agent, "end_game"):
+                try:
+                    agent.end_game(won=winner.split()[0] == side, game=run_dir)
+                except Exception as e:
+                    print(f"end_game error ({side}): {e!r}")
+        # extract_results reads the "Game over" line and the metric table after it
+        print("\n")
         result = f"Draw! Between {blue} and {red}" if winner == "draw" else f"The winner is {winner}"
         print(f"Game over at {step} step! {result}")
         metric.display()

@@ -3,7 +3,9 @@ import sys
 
 import numpy as np
 
-from benchmark.utils import AI_MAPPING, MAPS, load_args, make_run_dir, player_label, run_game
+from benchmark.utils import (
+    AI_MAPPING, MAPS, agent_options, load_args, make_run_dir, player_label, run_game,
+)
 from gym_microrts.envs.plap_vec_env import MicroRTSGridModePLAPVecEnv
 from llm_agents import make_agent
 
@@ -17,7 +19,11 @@ def main():
         )
     map_path = MAPS[args.map]
 
-    agent = make_agent(args.blue, args.blue_method, args.temperature, args.max_tokens, args.map)
+    blue = player_label(args.blue, args.blue_method)
+    agent = make_agent(
+        args.blue, args.blue_method, args.temperature, args.max_tokens, args.map,
+        **agent_options(args, blue, args.red),
+    )
     env = MicroRTSGridModePLAPVecEnv(
         num_selfplay_envs=0,
         num_bot_envs=1,
@@ -26,7 +32,6 @@ def main():
         map_paths=[map_path],
         reward_weight=np.array([10, 0, 0, 0, 0, 0]),
     )
-    blue = player_label(args.blue, args.blue_method)
     run_dir = make_run_dir(args, blue, args.red)
     run_game(env, {"blue": agent}, args, run_dir, blue, args.red, map_path)
 
