@@ -9,7 +9,7 @@ A microRTS environment for researching and benchmarking LLM agents in real-time 
 ## Setup and commands
 
 ```bash
-uv sync                      # core deps; extras: --extra all-llm (anthropic, gemini), --extra video
+uv sync                      # core deps; extras: --extra all-llm (anthropic, gemini), --extra video, --extra plot
 bash build.sh                # compile Java microRTS -> gym_microrts/microrts/microrts.jar (needs a JDK; on macOS it falls back to Homebrew openjdk)
 ```
 
@@ -76,7 +76,15 @@ env.step(np.array(actions_of_all_llm_sides))
 
 ### LLM layer (`llm_agents/`)
 
-- **Methods** (`methods.py`): `METHODS` maps a method name to a class built as `Method(llm, map_name, method)` with `run(obs_text) -> reply`. One agent plays the whole game, so a method can keep memory in `self`. `PromptAgent` makes one call per plan with the method's template; `ReflectAgent` overrides `choose_tips` to ask the LLM for tips first. To add a method, add a class and register it in `METHODS`; the CLI choices and the sweep pick it up from there.
+- **Methods** (`methods.py`): `METHODS` maps a method name to a class built as `Method(llm, map_name, method, **options)` with `run(obs_text) -> reply`. One agent plays the whole game, so a method can keep memory in `self`. `PromptAgent` makes one call per plan with the method's template; `ReflectAgent` overrides `choose_tips` to ask the LLM for tips first. To add a method, add a class and register it in `METHODS`; the CLI choices and the sweep pick it up from there.
+  - `options` come from `agent_options` in `benchmark/utils.py` (the runners pass them; the sweep's pre-check passes none). Methods that don't use them ignore them.
+  - If an agent has `end_game(won, game)`, `run_game` calls it after the game, before the `Game over` line.
+- **SEER** (`seer`, `seer_w_tips`, `seer_opp`; `SeerAgent` and `experience.py`) learns across games:
+  - The plans of each won game are appended to the player's pool, `<experience_dir>/<player>.jsonl` (default `runs/<exp>/experience/`), under a file lock.
+  - Before each plan it recalls the top 4 plans of the same map, at most one per game, by the mean of state similarity, task-signature coverage and intent match (side + enemy posture), and uses them as the few-shot examples.
+  - `seer_opp` loads only records whose `opponent` (the opponent's player label, from `agent_options`) is the current one.
+  - Recall keys are recomputed from the stored situation text (`parse_situation` reads the `obs2text` format), so changing them needs no pool migration.
+  - The pool is read once, when the agent is created. With `--batch b` it loads only records of earlier batches; `--freeze_experience` never writes. Seeds are the map's few-shot examples, kept in memory and never written.
 - **Clients** (`llm.py`): `make_llm` picks a client by substring of the model name, checked in order:
   - `qwen` goes to SiliconFlow, keyed by `FLOW_API_KEY`. `Qwen2-72B-Instruct` uses `QWEN2_BASE` instead when that is set. Qwen3 models default to `enable_thinking=False`; append `+think` (or `+think<budget>`, default 1024) to enable thinking with `max_tokens >= budget + 1024` and `timeout=120s`.
   - `gpt` / `o1` use `OPENAI_API_BASE` / `OPENAI_API_KEY`.
@@ -86,7 +94,7 @@ env.step(np.array(actions_of_all_llm_sides))
 - A missing provider key raises at startup: `make_llm` never passes `api_key=None`, which would make the OpenAI SDK send `OPENAI_API_KEY` to that provider.
 - Prompts:
   - `PROMPT_TEMPLATES` in `llm_agents/prompts.py` are `str.format` strings built from sections of `configs/prompts/base_template.yaml`. Literal braces in the templates must be written as `{{ }}`.
-  - Every method except `zero_shot` loads `configs/prompts/<map_name>_few_shot.yaml` (`EXAMPLES`, `TIPS`) when the agent is created. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`.
+  - Every method except `zero_shot` and `seer` requires `configs/prompts/<map_name>_few_shot.yaml` (`EXAMPLES`, `TIPS`) when the agent is created; `seer` uses it as seeds if it exists. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`.
   - `few_shot_w_reflect` makes an extra LLM call for every plan, to pick tips.
 - Changing the prompt YAML changes the benchmark. Results from before and after a change are not comparable.
 
@@ -94,9 +102,9 @@ env.step(np.array(actions_of_all_llm_sides))
 
 - A player is named by its bot name or `model@method` (`player_label`). `make_run_dir` creates `runs/<exp>/<blue>_vs_<red>/<map>_<i>/` with `configs.yaml`, numbering `<i>` safely when games run in parallel. Slashes in model names become dashes. `--exp` defaults to `adhoc`.
 - `run_game` redirects stdout to `run.log` in that folder, so any `print` inside the game goes to the log, not the terminal. At the end it prints `<winner> | <run_dir>` to the terminal.
-- `sweep.py` plays an experiment YAML from `experiments/`. Every blue × red × map combination is played `rounds` times, with `jobs` games in parallel. `args` become runner flags (`false` → `--no-<flag>`), and `map_args` overrides them per map. Each game is a subprocess, because there is one JVM per process. The pair decides the runner (bot vs bot, LLM vs bot, or LLM vs LLM); an AI bot can't play blue against an LLM. Names, API keys and few-shot files are checked before any game starts, by building each LLM player's agent on each map. The experiment's name is its file name, and its games go to `runs/<name>/`. At the end the sweep runs `evaluate` there.
-- `extract_results.py` writes `results.log` and `results.csv` (one row per game: both sides' metrics, and `llm_errors`, the count of `LLM response error` plans). It returns the rows and the run folders without a result.
-- `evaluate.py` runs `extract_results` on one or more folders and writes a Markdown report (`summary.md`). It scores each player from its own side (win 1, draw 0.5, loss 0, with a Wilson interval) and leaves mirror games out. `docs/evaluation.md` is the user guide for experiments and reading the report.
+- `sweep.py` plays an experiment YAML from `experiments/`. Every blue × red × map combination is played `rounds` times, with `jobs` games in parallel. `args` become runner flags (`false` → `--no-<flag>`), and `map_args` overrides them per map. With `batches: B` the whole grid is played B times in a row, each batch waiting for the previous one, and its games get `--batch b`. Each game is a subprocess, because there is one JVM per process. The pair decides the runner (bot vs bot, LLM vs bot, or LLM vs LLM); an AI bot can't play blue against an LLM. Names, API keys and few-shot files are checked before any game starts, by building each LLM player's agent on each map. The experiment's name is its file name, and its games go to `runs/<name>/`. At the end the sweep runs `evaluate` there.
+- `extract_results.py` writes `results.log` and `results.csv` (one row per game: both sides' metrics, `llm_errors`, the count of `LLM response error` plans, and `batch`, read from the run's `configs.yaml`). It returns the rows and the run folders without a result.
+- `evaluate.py` runs `extract_results` on one or more folders and writes a Markdown report (`summary.md`). It scores each player from its own side (win 1, draw 0.5, loss 0, with a Wilson interval) and leaves mirror games out. With batches it adds a "By batch" table; `plot_batches.py` plots it for one or more experiments, with other experiments' LLM players as flat baselines (needs the `plot` extra). `docs/evaluation.md` is the user guide for experiments and reading the report.
 - `extract_results.py` parses the tail of each `run.log`, so keep these formats stable:
   - the last `Game over at N step! The winner is blue|red <name>` (or `Draw!`) line
   - the `Metric.display()` table printed after it

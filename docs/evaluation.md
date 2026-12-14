@@ -63,8 +63,18 @@ A player is a bot name, or `model@method` for an LLM agent, e.g. `Qwen/Qwen3-8B@
 | `zero_shot_w_tips` | strategy tips | 1 |
 | `few_shot_w_tips` | examples and tips | 1 |
 | `few_shot_w_reflect` | examples, plus tips the LLM first picks for the current situation | 2 |
+| `seer` | the top 4 plans recalled from the player's own won games (SEER) | 1 |
+| `seer_w_tips` | recalled plans and tips | 1 |
+| `seer_opp` | like `seer`, but recalls only plans of games against the current opponent, whose name it is given | 1 |
 
-All methods except `zero_shot` read their examples and tips from `configs/prompts/<map>_few_shot.yaml`. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`, so on any other map use `zero_shot`. The sweep refuses an experiment that breaks this rule, before playing any game.
+`few_shot`, `zero_shot_w_tips`, `few_shot_w_tips`, `few_shot_w_reflect` and `seer_w_tips` read their examples or tips from `configs/prompts/<map>_few_shot.yaml`. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`, so on any other map use `zero_shot` or `seer`. The sweep refuses an experiment that breaks this rule, before playing any game.
+
+**SEER** (`llm_agents/experience.py`) learns across games: the plans of every won game go into the player's experience pool, `runs/<exp>/experience/<player>.jsonl`. Before each plan, it scores every plan of the pool on the same map and puts the top 4 into the prompt as examples. The score is the mean of three parts:
+- **state similarity:** both sides' resources and unit counts, and the minerals left
+- **task coverage:** how many of the task kinds this game has used so far (e.g. `produce worker`, `attack worker->base`) the recalled plan's game had also used
+- **intent match:** the same side, and the same enemy posture (workers only, a barrack, or the main army unit type)
+
+At most one plan is recalled from each game. `seer_opp` keeps one pool too, but recalls only the plans of games against the current opponent (plus the seeds); every stored plan records its `opponent`. The pool starts from the map's few-shot examples, if there are any, otherwise empty. A game's `run.log` shows the pool size and the recalled plans with their scores. `--experience_dir` points at another pool to reuse it, and `--freeze_experience` recalls without adding to it.
 
 The agent replans every `tasks_update_interval` steps, so with the defaults (`max_steps: 2000`, interval 100) a full game makes 20 plans per LLM side.
 
@@ -102,6 +112,7 @@ Copy one into `experiments/<name>.yaml`. The experiment's name is its file name.
 - **`jobs`:** games played in parallel
 - **`args`:** any other flag of the single-game runners. The defaults are in `configs/configs.yaml`. `true` passes `--<flag>`, `false` passes `--no-<flag>`.
 - **`map_args`** (optional): per-map overrides of `args`, e.g. `{basesWorkers16x16: {max_steps: 4000}}`. `experiments/bot_baselines.yaml` uses it.
+- **`batches`** (optional): play the whole grid this many times in a row, each batch starting when the previous one is over. SEER players recall only the experience of earlier batches, so every game of a batch sees the same pool.
 
 **Compare methods** (one model, same opponents and map). `experiments/qwen3_8b_prompts.yaml` is a full example.
 
@@ -151,6 +162,18 @@ red: [Qwen/Qwen3-8B@few_shot, deepseek-chat@few_shot]
 maps: [basesWorkers8x8]
 rounds: 10
 ```
+
+**Self-improvement (SEER).** `experiments/seer_8x8.yaml` (and `seer_opp_8x8.yaml`, same-opponent recall) plays `seer` in 10 batches of 20 games against the same bots and with the same arguments as `experiments/qwen3_8b_thinking_cmp.yaml`. The report gets a "By batch" table. To plot the score per batch, with the other experiment's methods as flat baselines:
+
+```bash
+uv sync --extra plot   # matplotlib
+python -m benchmark.plot_batches runs/seer_8x8 [runs/seer_opp_8x8] --baselines runs/qwen3_8b_thinking_cmp \
+  --players Qwen/Qwen3-8B@zero_shot Qwen/Qwen3-8B@few_shot Qwen/Qwen3-8B@few_shot_w_tips
+# -> runs/seer_8x8/self_improvement.png
+```
+
+- A batch of 20 games scores within about ±0.2, so read the 3-point moving average and the overall score, not single batches.
+- To measure the learned pool without changing it, play more games with `args: {freeze_experience: true, experience_dir: runs/seer_8x8/experience}` in a new experiment.
 
 **Bot baselines.** `experiments/bot_baselines.yaml` plays every bot against every bot. It needs no API key.
 - Merge its folder with an LLM experiment (`python -m benchmark.evaluate runs/<llm_exp> runs/bot_baselines`).
@@ -208,6 +231,7 @@ rounds: 10
   - If the provider rate-limits, lower `jobs`.
   - To redo the affected games, delete their run folders and replay them with the single-game runner and `--exp <name>`. The sweep's `--dry_run` prints the exact commands.
 - **Reruns add rounds.** Running an experiment again adds games to the same folder.
+  - With `batches`, a rerun numbers its batches from 1 again and adds to the same experience pool: its batch b recalls the batches before b of both runs. Use a new file name instead.
   - When you change settings (`max_steps`, the interval, temperature, a prompt), use a new file name, so the folder holds one setting.
   - Each run's `configs.yaml` records its arguments.
 - **Prompts.** Editing `configs/prompts/*.yaml` or `llm_agents/prompts.py` changes the benchmark. Results from before and after are not comparable.
