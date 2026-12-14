@@ -87,12 +87,62 @@ def signatures(tasks: list) -> set:
     return {signature(task, params) for task, params in tasks}
 
 
-def format_plan(tasks: list) -> str:
-    """A task list (llm_interface.parse_task) as plan text, at most MAX_PLAN_TASKS tasks."""
+def _own_buildings(obs_text: str, side: str) -> set:
+    """Locations of `side`'s existing buildings (base, barrack) parsed from obs_text."""
+    if not side:
+        return set()
+    parts = re.split(r"(Blue|Red)'s Resource:\s*\d+", obs_text)
+    block = next((b for name, b in zip(parts[1::2], parts[2::2]) if name.lower() == side), "")
+    locations, section = set(), ""
+    for line in block.splitlines():
+        head = re.match(r"^(\w+):\s*\d+\s*$", line)
+        if head:
+            section = head.group(1)
+        elif section in ("base", "barrack"):
+            loc = re.match(r"^\s*-\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)", line)
+            if loc:
+                locations.add((int(loc.group(1)), int(loc.group(2))))
+    return locations
+
+
+def filter_tasks(tasks: list, obs_text: str) -> list:
+    """Drop tasks that are invalid in obs_text (off-map coords, non-mineral or no-base harvest,
+    or building on a mineral/own building), without reordering the rest."""
+    size = re.search(r"The Game map is a (\d+)x(\d+) grid", obs_text)
+    bounds = (int(size.group(1)), int(size.group(2))) if size else None
+    minerals = {
+        (int(r), int(c))
+        for r, c in re.findall(r"Mineral Fields\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)", obs_text)
+    }
+    situation = parse_situation(obs_text)
+    has_base = situation["own"]["base"] > 0
+    blocked = minerals | _own_buildings(obs_text, situation["side"])
+
+    kept = []
+    for task, params in tasks:
+        if task == "[Harvest Mineral]":
+            loc = params
+        elif task in ("[Deploy Unit]", "[Build Building]"):
+            loc = params[1]
+        else:
+            loc = None
+        if loc is not None and bounds is not None and not (0 <= loc[0] < bounds[0] and 0 <= loc[1] < bounds[1]):
+            continue
+        if task == "[Harvest Mineral]" and (not has_base or loc not in minerals):
+            continue
+        if task == "[Build Building]" and loc in blocked:
+            continue
+        kept.append((task, params))
+    return kept
+
+
+def format_plan(tasks: list, max_tasks: int = MAX_PLAN_TASKS) -> str:
+    """A task list (llm_interface.parse_task) as plan text, cut to max_tasks if set."""
     def param(p):
         return f"({p[0]}, {p[1]})" if isinstance(p, tuple) else str(p)
 
-    lines = [f"{task}({', '.join(param(p) for p in params)})" for task, params in tasks[:MAX_PLAN_TASKS]]
+    selected = tasks if max_tasks is None else tasks[:max_tasks]
+    lines = [f"{task}({', '.join(param(p) for p in params)})" for task, params in selected]
     return "\n".join(["START OF TASK", *lines, "END OF TASK"])
 
 
@@ -123,15 +173,20 @@ def seed_records(examples: str, map_name: str) -> list:
 
     records = []
     for i, chunk in enumerate(examples.split("The Situation:")[1:], 1):
-        situation, _, plan = chunk.partition("Gaming Plan:")
-        tasks = parse_task(plan, verbose=False)
+        before, marker, after = chunk.partition("START OF TASK")
+        tasks = parse_task(marker + after, verbose=False) if marker else []
+        if not tasks:
+            raise ValueError(f"seed {i} of {map_name} has no valid tasks")
+        lines = before.rstrip().splitlines()
+        if lines and lines[-1].strip().endswith(":"):
+            lines.pop()  # drop the heading before the task list, e.g. "Gaming Plan:"
         records.append({
             "game": f"seed:{map_name}:{i}",
             "map": map_name,
             "batch": 0,
             "plan_index": None,
-            "situation": situation.strip(),
-            "plan": format_plan(tasks),
+            "situation": "\n".join(lines).strip(),
+            "plan": format_plan(tasks, max_tasks=None),
             "signatures": sorted(signatures(tasks)),
         })
     return records
@@ -140,6 +195,8 @@ def seed_records(examples: str, map_name: str) -> list:
 def recall(experiences: list, current: dict, weights, k: int) -> list:
     """The top k experiences for the current keys, at most one per game, best first:
     [(score, s1, s2, s3, experience)]."""
+    if k <= 0:
+        return []
     w1, w2, w3 = weights
     dims = len(current["state"])
     scored = []
@@ -184,9 +241,9 @@ class ExperiencePool:
 
     def load(self, map_name: str) -> list:
         """The usable records of map_name, oldest first: the newest max_size of them."""
-        if not self.path or not os.path.exists(self.path):
+        if not self.path or self.max_size <= 0 or not os.path.exists(self.path):
             return []
-        with open(self.path) as f:
+        with open(self.path, encoding="utf-8") as f:
             _lock(f, exclusive=False)
             lines = f.readlines()
         records = []
@@ -209,7 +266,7 @@ class ExperiencePool:
         if self.freeze or not self.path or not records:
             return False
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-        with open(self.path, "a") as f:
+        with open(self.path, "a", encoding="utf-8") as f:
             _lock(f, exclusive=True)
             f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records))
         return True

@@ -96,7 +96,7 @@ class SeerAgent:
         few_shot = load_few_shot(map_name) if with_tips or os.path.exists(few_shot_path(map_name)) else {}
         self.tips = few_shot.get("TIPS", "")
         self.pool = exp.ExperiencePool(experience_path, batch, freeze, opponent=opponent if same_opponent else None)
-        seeds = exp.seed_records(few_shot["EXAMPLES"], map_name) if few_shot else []
+        seeds = exp.seed_records(few_shot["EXAMPLES"], map_name) if few_shot.get("EXAMPLES") else []
         stored = self.pool.load(map_name)
         self.experiences = [exp.with_keys(record) for record in seeds + stored]
         self.pool_info = (
@@ -110,7 +110,9 @@ class SeerAgent:
         self.used = set()  # the task signatures this game has used
 
     def run(self, obs_text: str) -> str:
-        if not self.plans:
+        plan_index = self.plans
+        self.plans += 1
+        if not plan_index:
             print(self.pool_info)
         recalled = exp.recall(self.experiences, exp.query(obs_text, self.used), self.weights, self.top_k)
         print(f"Recalled {len(recalled)} experiences (score = s1 state + s2 tasks + s3 intent, / 3):")
@@ -125,17 +127,16 @@ class SeerAgent:
         )
         print(prompt)
         response = self.llm(prompt)
-        self.plans += 1
-        tasks = parse_task(response, verbose=False)
+        tasks = exp.filter_tasks(parse_task(response, verbose=False), obs_text)[: exp.MAX_PLAN_TASKS]
         self.used |= exp.signatures(tasks)
         if tasks:
             self.history.append({
                 "map": self.map_name,
                 "opponent": self.opponent,
                 "batch": self.pool.batch,
-                "plan_index": self.plans - 1,
+                "plan_index": plan_index,
                 "situation": obs_text,
-                "plan": exp.format_plan(tasks),
+                "plan": exp.format_plan(tasks, max_tasks=None),
                 "signatures": sorted(self.used),
             })
         return response
