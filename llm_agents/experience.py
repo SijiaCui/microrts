@@ -240,17 +240,22 @@ def step_keys(step: dict, spatial: bool = False) -> tuple:
     return step["intent"], step["plan_hash"], tuple(step["sigs"])
 
 
-def apply_utility(experiences: list, outcomes: list, spatial: bool = False) -> None:
+def apply_utility(experiences: list, outcomes: list, spatial: bool = False,
+                  empirical_prior: bool = False) -> None:
     """Attach smoothed empirical win-rate `utility` in (0, 1) to each experience from past outcomes.
 
     Each outcome game contributes at most once per (intent, plan_hash) and per (intent, plan_sigs),
     using hierarchical Beta smoothing: exact-plan wins/uses backed off to plan-signature win rate.
-    spatial must match the experiences' keys (with_keys).
+    spatial must match the experiences' keys (with_keys). When empirical_prior=True, the Beta prior
+    mean is calibrated to the pool's base win rate p0 instead of 0.5, preventing untested plans from
+    outscoring tested plans on low-win-rate maps.
     """
     plan_stats = defaultdict(lambda: [0, 0])  # (intent, plan_hash) -> [wins, games]
     sig_stats = defaultdict(lambda: [0, 0])   # (intent, plan_sigs) -> [wins, games]
+    total_wins = 0
     for outcome in outcomes:
         won = 1 if outcome.get("won") else 0
+        total_wins += won
         seen_plans, seen_sigs = set(), set()
         for step in outcome.get("steps", []):
             step_intent, step_hash, step_sigs = step_keys(step, spatial=spatial)
@@ -264,13 +269,15 @@ def apply_utility(experiences: list, outcomes: list, spatial: bool = False) -> N
                 seen_sigs.add(key_s)
                 sig_stats[key_s][0] += won
                 sig_stats[key_s][1] += 1
+    p0 = (total_wins + 1.0) / (len(outcomes) + 2.0) if empirical_prior else 0.5
+    prior_m = 10.0 if empirical_prior else 2.0
     for exp in experiences:
         w_p, n_p = plan_stats.get((exp["intent"], exp.get("plan_hash", "")), (0, 0))
         w_s, n_s = sig_stats.get((exp["intent"], exp.get("plan_sigs", ())), (0, 0))
         # leave-one-plan-out signature prior so plan's own games are not double-counted
         other_w, other_n = max(w_s - w_p, 0), max(n_s - n_p, 0)
-        p_sig = (other_w + 1.0) / (other_n + 2.0)
-        exp["utility"] = (w_p + 2.0 * p_sig) / (n_p + 2.0)
+        p_sig = (other_w + prior_m * p0) / (other_n + prior_m)
+        exp["utility"] = (w_p + prior_m * p_sig) / (n_p + prior_m)
         exp["utility_n"] = n_p
 
 

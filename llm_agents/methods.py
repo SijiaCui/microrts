@@ -81,6 +81,8 @@ class SeerAgent:
       pool deduplication, and spatial state/rush-aware intent.
     - seer_fb / seer_opp_fb: seer_v2 plus per-game outcome feedback (wins and losses)
       weighted as a 4th score term `u` (hierarchical smoothed empirical win rate).
+    - seer_eb / seer_opp_eb: seer_fb with Empirical-Bayes base-rate prior `p0` and
+      tighter feedback weight (0.35, 0.25, 0.25, 0.15) to avoid churn on low-win-rate maps.
     options: experience_path (the pool's JSONL file; None keeps nothing), batch (recall
     only experience of earlier sweep batches), freeze (never add to the pool), opponent
     (the opponent's player label).
@@ -89,6 +91,7 @@ class SeerAgent:
     top_k = 4
     weights = (1 / 3, 1 / 3, 1 / 3)  # s1 state similarity, s2 task coverage, s3 intent match
     fb_weights = (0.30, 0.25, 0.25, 0.20)  # s1, s2, s3, u (empirical win rate)
+    eb_weights = (0.35, 0.25, 0.25, 0.15)  # s1, s2, s3, u (Empirical-Bayes calibrated)
 
     def __init__(self, llm, map_name: str, method: str, experience_path: str = None,
                  batch: int = None, freeze: bool = False, opponent: str = None, **options) -> None:
@@ -97,9 +100,11 @@ class SeerAgent:
         self.opponent = opponent
         same_opponent = method.startswith("seer_opp")
         with_tips = method.endswith("_w_tips")
-        self.v2 = method in ("seer_v2", "seer_fb", "seer_opp_fb")
-        self.use_feedback = method.endswith("_fb")
-        self.weights = self.fb_weights if self.use_feedback else self.weights
+        base = method[:-7] if with_tips else method
+        self.eb = base.endswith("_eb")
+        self.v2 = base in ("seer_v2", "seer_fb", "seer_opp_fb", "seer_eb", "seer_opp_eb")
+        self.use_feedback = base.endswith(("_fb", "_eb"))
+        self.weights = self.eb_weights if self.eb else self.fb_weights if self.use_feedback else self.weights
         self.template = PROMPT_TEMPLATES["few_shot_w_tips" if with_tips else "few_shot"]
         self.empty_template = PROMPT_TEMPLATES["zero_shot_w_tips" if with_tips else "zero_shot"]
         few_shot = load_few_shot(map_name) if with_tips or os.path.exists(few_shot_path(map_name)) else {}
@@ -110,7 +115,7 @@ class SeerAgent:
         self.experiences = [exp.with_keys(record, spatial=self.v2) for record in seeds + stored]
         outcomes = self.pool.load_outcomes(map_name) if self.use_feedback else []
         if self.use_feedback:
-            exp.apply_utility(self.experiences, outcomes, spatial=self.v2)
+            exp.apply_utility(self.experiences, outcomes, spatial=self.v2, empirical_prior=self.eb)
         self.pool_info = (
             f"Experience pool: {len(seeds)} seed + {len(stored)} stored plans"
             + (f" + {len(outcomes)} outcomes" if self.use_feedback else "")
@@ -140,7 +145,8 @@ class SeerAgent:
             prefer_fast=self.v2,
         )
         if self.use_feedback:
-            print(f"Recalled {len(recalled)} experiences (score = 0.30*s1 + 0.25*s2 + 0.25*s3 + 0.20*u):")
+            w1, w2, w3, w4 = self.weights
+            print(f"Recalled {len(recalled)} experiences (score = {w1:.2f}*s1 + {w2:.2f}*s2 + {w3:.2f}*s3 + {w4:.2f}*u):")
             for score, s1, s2, s3, e in recalled:
                 print(f"- {score:.3f} = {s1:.2f} / {s2:.2f} / {s3:.0f} / {e.get('utility', 0.5):.2f} | {e['game']} plan {e['plan_index']}")
         else:
@@ -209,7 +215,7 @@ class SeerAgent:
 
 METHODS = {name: PromptAgent for name in PROMPT_TEMPLATES}
 METHODS["few_shot_w_reflect"] = ReflectAgent
-for _name in ("seer", "seer_w_tips", "seer_opp", "seer_v2", "seer_fb", "seer_opp_fb"):
+for _name in ("seer", "seer_w_tips", "seer_opp", "seer_v2", "seer_fb", "seer_fb_w_tips", "seer_opp_fb", "seer_eb", "seer_opp_eb"):
     METHODS[_name] = SeerAgent
 
 

@@ -68,17 +68,20 @@ A player is a bot name, or `model@method` for an LLM agent, e.g. `Qwen/Qwen3-8B@
 | `seer_opp` | like `seer`, but recalls only plans of games against the current opponent, whose name it is given | 1 |
 | `seer_v2` | `seer` with plan deduplication, faster-win tie-break, same-side filter, and spatial/rush recall keys | 1 |
 | `seer_fb` | `seer_v2` plus empirical win-rate feedback `u` from past wins and losses (no opponent oracle) | 1 |
+| `seer_fb_w_tips` | `seer_fb` with strategy tips | 1 |
 | `seer_opp_fb` | `seer_fb` with same-opponent recall | 1 |
+| `seer_eb` | `seer_fb` with Empirical-Bayes base-rate prior `p0` (`m=10`) and tighter feedback weight (`0.15`) | 1 |
+| `seer_opp_eb` | `seer_eb` with same-opponent recall | 1 |
 
-`few_shot`, `zero_shot_w_tips`, `few_shot_w_tips`, `few_shot_w_reflect` and `seer_w_tips` read their examples or tips from `configs/prompts/<map>_few_shot.yaml`. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`, so on any other map use `zero_shot` or a non-tips SEER method (`seer`, `seer_opp`, `seer_v2`, `seer_fb`, `seer_opp_fb`). The sweep refuses an experiment that breaks this rule, before playing any game.
+`few_shot`, `zero_shot_w_tips`, `few_shot_w_tips`, `few_shot_w_reflect`, `seer_w_tips`, and `seer_fb_w_tips` read their examples or tips from `configs/prompts/<map>_few_shot.yaml`. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`, so on any other map use `zero_shot` or a non-tips SEER method (`seer`, `seer_opp`, `seer_v2`, `seer_fb`, `seer_opp_fb`, `seer_eb`, `seer_opp_eb`). The sweep refuses an experiment that breaks this rule, before playing any game.
 
-**SEER** (`llm_agents/experience.py`) learns across games: the plans of every won game go into the player's experience pool, `runs/<exp>/experience/<player>.jsonl`. Before each plan, it scores every plan of the pool on the same map and puts the top 4 into the prompt as examples. The score is `(s1 + s2 + s3) / 3` of the first three parts below, or `0.30*s1 + 0.25*s2 + 0.25*s3 + 0.20*u` with the fourth in `seer_fb` / `seer_opp_fb`:
-- **state similarity:** both sides' resources and unit counts, and the minerals left (`seer_v2` / `*_fb` also include normalized enemy-to-base and own-to-enemy-base distances)
+**SEER** (`llm_agents/experience.py`) learns across games: the plans of every won game go into the player's experience pool, `runs/<exp>/experience/<player>.jsonl`. Before each plan, it scores every plan of the pool on the same map and puts the top 4 into the prompt as examples. The score is `(s1 + s2 + s3) / 3` of the first three parts below, `0.30*s1 + 0.25*s2 + 0.25*s3 + 0.20*u` in `*_fb`, or `0.35*s1 + 0.25*s2 + 0.25*s3 + 0.15*u` in `*_eb`:
+- **state similarity:** both sides' resources and unit counts, and the minerals left (`seer_v2` / `*_fb` / `*_eb` also include normalized enemy-to-base and own-to-enemy-base distances)
 - **task coverage:** how many of the task kinds this game has used so far (e.g. `produce worker`, `attack worker->base`) the recalled plan's game had also used
-- **intent match:** the same side, and the same enemy posture (workers only, `rush` in `seer_v2`/`*_fb`, a barrack, or the main army unit type)
-- **empirical win rate (`seer_fb` / `seer_opp_fb`):** hierarchical smoothed win rate of past games (wins and losses, logged as one `type: "outcome"` record per game with the situation and plan of each step) that executed the same `(intent, plan)` backed off to `(intent, plan signatures)`
+- **intent match:** the same side, and the same enemy posture (workers only, `rush` in `seer_v2`/`*_fb`/`*_eb`, a barrack, or the main army unit type)
+- **empirical win rate (`*_fb` / `*_eb`):** hierarchical smoothed win rate of past games (wins and losses, logged as one `type: "outcome"` record per game with the situation and plan of each step) that executed the same `(intent, plan)` backed off to `(intent, plan signatures)`; `*_eb` calibrates the Beta prior mean to the pool's base win rate `p0` with `m = 10`
 
-At most one plan is recalled from each game (and per unique plan in `seer_v2` / `*_fb`, which also break score ties by shorter `end_step` and keep stored recall on the same side). `seer_opp` / `seer_opp_fb` keep one pool too, but recall only records of games against the current opponent (plus the seeds); every stored record records its `opponent` (older pools without an `opponent` field are skipped). The pool starts from the map's few-shot examples, if there are any, otherwise empty. A game's `run.log` shows the pool size and the recalled plans with their scores. `--experience_dir` points at another pool directory to reuse it (it looks up `<player>.jsonl`, so the player's model and method must match the file name), and `--freeze_experience` recalls without adding to it.
+At most one plan is recalled from each game (and per unique plan in `seer_v2` / `*_fb` / `*_eb`, which also break score ties by shorter `end_step` and keep stored recall on the same side). `seer_opp*` keep one pool too, but recall only records of games against the current opponent (plus the seeds); every stored record records its `opponent` (older pools without an `opponent` field are skipped). The pool starts from the map's few-shot examples, if there are any, otherwise empty. A game's `run.log` shows the pool size and the recalled plans with their scores. `--experience_dir` points at another pool directory to reuse it (it looks up `<player>.jsonl`, so the player's model and method must match the file name), and `--freeze_experience` recalls without adding to it.
 
 The agent replans every `tasks_update_interval` steps, so with the defaults (`max_steps: 2000`, interval 100) a full game makes 20 plans per LLM side.
 
@@ -147,7 +150,7 @@ maps: [basesWorkers8x8]
 rounds: 20
 ```
 
-**Map generalization.** Use `zero_shot` or a non-tips SEER method (`seer`, `seer_opp`, `seer_v2`, `seer_fb`, `seer_opp_fb`), which run on every map without a `_few_shot.yaml`:
+**Map generalization.** Use `zero_shot` or a non-tips SEER method (`seer`, `seer_opp`, `seer_v2`, `seer_fb`, `seer_opp_fb`, `seer_eb`, `seer_opp_eb`), which run on every map without a `_few_shot.yaml`:
 
 ```yaml
 blue: [Qwen/Qwen3-8B@zero_shot]
