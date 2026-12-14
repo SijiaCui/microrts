@@ -114,4 +114,4 @@ env.step(np.array(actions_of_all_llm_sides))
   - the `LLM response error` prefix of failed plans, counted anywhere in the log as `llm_errors`
   - It still scores older logs whose winner line has no side, by matching the `<blue>_vs_<red>` folder name.
 - `replay.py` (`--save_replay`, enabled by default in `configs/configs.yaml`; disable with `--no-save_replay`) embeds the JSON of the frames and the LLM plans into one HTML template string, replacing `__REPLAY_DATA__`. It needs no display or FFmpeg. `--record_video` needs both.
-- `runs/` and `tmp/` are gitignored.
+- `tmp/` is gitignored. `runs/` is a git submodule, the private repo `SijiaCui/microrts-runs` (`ignore = dirty`, so new games don't show in the parent's `git status`). To save results, commit and push inside `runs/`, then optionally `git add runs` in the parent to record the pointer. Don't commit while a sweep is running: it would catch unfinished games and experience pools being appended. Elsewhere, `git submodule update --init runs` fetches it, and `--remote` fetches the latest results.

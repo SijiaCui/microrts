@@ -1,0 +1,5 @@
+[submodule "runs"]
+	path = runs
+	url = https://github.com/SijiaCui/microrts-runs.git
+	branch = main
+	ignore = dirty
