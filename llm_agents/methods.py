@@ -75,14 +75,20 @@ class SeerAgent:
 
     The pool starts from the map's few-shot examples, if any, and grows by the plans of
     every won game. With no experience yet, the prompt has no examples (as zero_shot).
-    seer_w_tips also adds the map's tips. seer_opp recalls only the plans of games against
-    the current opponent (and the seeds). options: experience_path (the pool's JSONL file;
-    None keeps nothing), batch (recall only experience of earlier sweep batches), freeze
-    (never add to the pool), opponent (the opponent's player label).
+    Variants:
+    - seer / seer_w_tips / seer_opp: baseline 3-term SEER (recency tie-break).
+    - seer_v2: adds plan deduplication, faster-win tie-break, same-side filter,
+      pool deduplication, and spatial state/rush-aware intent.
+    - seer_fb / seer_opp_fb: seer_v2 plus per-game outcome feedback (wins and losses)
+      weighted as a 4th score term `u` (hierarchical smoothed empirical win rate).
+    options: experience_path (the pool's JSONL file; None keeps nothing), batch (recall
+    only experience of earlier sweep batches), freeze (never add to the pool), opponent
+    (the opponent's player label).
     """
 
     top_k = 4
     weights = (1 / 3, 1 / 3, 1 / 3)  # s1 state similarity, s2 task coverage, s3 intent match
+    fb_weights = (0.30, 0.25, 0.25, 0.20)  # s1, s2, s3, u (empirical win rate)
 
     def __init__(self, llm, map_name: str, method: str, experience_path: str = None,
                  batch: int = None, freeze: bool = False, opponent: str = None, **options) -> None:
@@ -91,22 +97,32 @@ class SeerAgent:
         self.opponent = opponent
         same_opponent = method.startswith("seer_opp")
         with_tips = method.endswith("_w_tips")
+        self.v2 = method in ("seer_v2", "seer_fb", "seer_opp_fb")
+        self.use_feedback = method.endswith("_fb")
+        self.weights = self.fb_weights if self.use_feedback else self.weights
         self.template = PROMPT_TEMPLATES["few_shot_w_tips" if with_tips else "few_shot"]
         self.empty_template = PROMPT_TEMPLATES["zero_shot_w_tips" if with_tips else "zero_shot"]
         few_shot = load_few_shot(map_name) if with_tips or os.path.exists(few_shot_path(map_name)) else {}
         self.tips = few_shot.get("TIPS", "")
         self.pool = exp.ExperiencePool(experience_path, batch, freeze, opponent=opponent if same_opponent else None)
         seeds = exp.seed_records(few_shot["EXAMPLES"], map_name) if few_shot.get("EXAMPLES") else []
-        stored = self.pool.load(map_name)
-        self.experiences = [exp.with_keys(record) for record in seeds + stored]
+        stored = self.pool.load(map_name, dedup=self.v2)
+        self.experiences = [exp.with_keys(record, spatial=self.v2) for record in seeds + stored]
+        outcomes = self.pool.load_outcomes(map_name) if self.use_feedback else []
+        if self.use_feedback:
+            exp.apply_utility(self.experiences, outcomes)
         self.pool_info = (
-            f"Experience pool: {len(seeds)} seed + {len(stored)} stored plans of {map_name}"
+            f"Experience pool: {len(seeds)} seed + {len(stored)} stored plans"
+            + (f" + {len(outcomes)} outcomes" if self.use_feedback else "")
+            + f" of {map_name}"
             + (f" against {opponent}" if same_opponent else "")
             + (f" from batches before {batch}" if batch is not None else "")
             + f" ({experience_path or 'not saved'})"
         )
         self.plans = 0  # plans made in this game
         self.history = []  # this game's plans with tasks, as pool records
+        self.step_outcomes = []  # unique (intent, plan_hash, sigs) executed in this game
+        self._seen_outcomes = set()
         self.used = set()  # the task signatures this game has used
 
     def run(self, obs_text: str) -> str:
@@ -114,10 +130,24 @@ class SeerAgent:
         self.plans += 1
         if not plan_index:
             print(self.pool_info)
-        recalled = exp.recall(self.experiences, exp.query(obs_text, self.used), self.weights, self.top_k)
-        print(f"Recalled {len(recalled)} experiences (score = s1 state + s2 tasks + s3 intent, / 3):")
-        for score, s1, s2, s3, e in recalled:
-            print(f"- {score:.3f} = {s1:.2f} + {s2:.2f} + {s3:.0f} | {e['game']} plan {e['plan_index']}")
+        current = exp.query(obs_text, self.used, spatial=self.v2)
+        recalled = exp.recall(
+            self.experiences,
+            current,
+            self.weights,
+            self.top_k,
+            dedup_plan=self.v2,
+            filter_side=self.v2,
+            prefer_fast=self.v2,
+        )
+        if self.use_feedback:
+            print(f"Recalled {len(recalled)} experiences (score = 0.30*s1 + 0.25*s2 + 0.25*s3 + 0.20*u):")
+            for score, s1, s2, s3, e in recalled:
+                print(f"- {score:.3f} = {s1:.2f} / {s2:.2f} / {s3:.0f} / {e.get('utility', 0.5):.2f} | {e['game']} plan {e['plan_index']}")
+        else:
+            print(f"Recalled {len(recalled)} experiences (score = s1 state + s2 tasks + s3 intent, / 3):")
+            for score, s1, s2, s3, e in recalled:
+                print(f"- {score:.3f} = {s1:.2f} + {s2:.2f} + {s3:.0f} | {e['game']} plan {e['plan_index']}")
         template = self.template if recalled else self.empty_template
         prompt = template.format(
             examples="\n".join(exp.format_example(e) for *_, e in recalled),
@@ -128,32 +158,68 @@ class SeerAgent:
         print(prompt)
         response = self.llm(prompt)
         tasks = exp.filter_tasks(parse_task(response, verbose=False), obs_text)[: exp.MAX_PLAN_TASKS]
-        self.used |= exp.signatures(tasks)
+        plan_sigs = exp.signatures(tasks)
+        self.used |= plan_sigs
         if tasks:
+            plan_text = exp.format_plan(tasks, max_tasks=None)
             self.history.append({
                 "map": self.map_name,
                 "opponent": self.opponent,
                 "batch": self.pool.batch,
                 "plan_index": plan_index,
                 "situation": obs_text,
-                "plan": exp.format_plan(tasks, max_tasks=None),
+                "plan": plan_text,
                 "signatures": sorted(self.used),
             })
+            if self.use_feedback:
+                p_hash = exp.plan_hash(plan_text)
+                key = (current["intent"], p_hash)
+                if key not in self._seen_outcomes:
+                    self._seen_outcomes.add(key)
+                    self.step_outcomes.append({
+                        "intent": current["intent"],
+                        "plan_hash": p_hash,
+                        "sigs": sorted(plan_sigs),
+                    })
         return response
 
-    def end_game(self, won: bool, game: str) -> None:
-        """Add this game's plans to the pool if it was won."""
-        records = [{"game": game, **record} for record in self.history]
-        if won and self.pool.add(records):
-            print(f"Experience: added {len(records)} plans of this won game to {self.pool.path}")
+    def end_game(self, won: bool, game: str, end_step: int = None) -> None:
+        """Add this game's plans (if won) and outcome feedback (for *_fb methods) to the pool."""
+        exp_records = (
+            [{"game": game, **({"end_step": end_step} if end_step is not None else {}), **r} for r in self.history]
+            if won
+            else []
+        )
+        outcome_records = (
+            [{
+                "type": "outcome",
+                "game": game,
+                "map": self.map_name,
+                "opponent": self.opponent,
+                "batch": self.pool.batch,
+                "won": won,
+                "end_step": end_step,
+                "steps": self.step_outcomes,
+            }]
+            if self.use_feedback and self.step_outcomes
+            else []
+        )
+        to_add = exp_records + outcome_records
+        if to_add and self.pool.add(to_add):
+            if exp_records:
+                suffix = " + 1 outcome" if outcome_records else ""
+                print(f"Experience: added {len(exp_records)} plans{suffix} of this won game to {self.pool.path}")
+            else:
+                print(f"Experience: recorded loss outcome ({len(self.step_outcomes)} unique plans) to {self.pool.path}")
         else:
-            reason = "not won" if not won else "pool frozen or not saved" if records else "no plans"
+            reason = "pool frozen or not saved" if to_add else "not won" if not won else "no plans"
             print(f"Experience: pool unchanged ({reason})")
 
 
 METHODS = {name: PromptAgent for name in PROMPT_TEMPLATES}
 METHODS["few_shot_w_reflect"] = ReflectAgent
-METHODS["seer"] = METHODS["seer_w_tips"] = METHODS["seer_opp"] = SeerAgent
+for _name in ("seer", "seer_w_tips", "seer_opp", "seer_v2", "seer_fb", "seer_opp_fb"):
+    METHODS[_name] = SeerAgent
 
 
 def make_agent(model: str, method: str, temperature: float, max_tokens: int, map_name: str, **options):

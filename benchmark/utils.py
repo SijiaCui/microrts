@@ -226,7 +226,7 @@ def run_game(env, agents: dict, args, run_dir: str, blue: str, red: str, map_pat
         for side, agent in agents.items():  # e.g. SEER adds a won game to its experience
             if hasattr(agent, "end_game"):
                 try:
-                    agent.end_game(won=winner.split()[0] == side, game=run_dir)
+                    agent.end_game(won=winner.split()[0] == side, game=run_dir, end_step=step)
                 except Exception as e:
                     print(f"end_game error ({side}): {e!r}")
         # extract_results reads the "Game over" line and the metric table after it
