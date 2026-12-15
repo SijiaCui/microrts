@@ -64,9 +64,17 @@ def _min_dist(sources: list, targets: list, scale: int) -> float:
     return min(best / scale, 1.0)
 
 
+def _max_dist(sources: list, targets: list, scale: int) -> float:
+    """Maximum over sources of distance to the nearest target, normalized by scale."""
+    if not sources or not targets or scale <= 0:
+        return 0.0
+    best = max(min(abs(r1 - r2) + abs(c1 - c2) for r2, c2 in targets) for r1, c1 in sources)
+    return min(best / scale, 1.0)
+
+
 def parse_situation(text: str) -> dict:
     """The numbers in an observation text (llm_interface.obs2text, or a few-shot example):
-    {"side", "minerals", "own", "enemy", "enemy_dist", "own_dist"}."""
+    {"side", "minerals", "own", "enemy", "enemy_dist", "own_dist", "enemy_advance"}."""
     size = re.search(r"The Game map is a (\d+)x(\d+) grid", text)
     scale = int(size.group(1)) + int(size.group(2)) if size else 16
     side = re.search(r"You are in the \*\*(\w+)\*\* side", text)
@@ -98,18 +106,21 @@ def parse_situation(text: str) -> dict:
         "enemy": players.get(enemy, empty),
         "enemy_dist": _min_dist(enemy_mobile, own_l["base"] or own_all, scale),
         "own_dist": _min_dist(own_mobile, enemy_l["base"] or enemy_all, scale),
+        "enemy_advance": _max_dist(enemy_mobile, enemy_l["base"], scale),
     }
 
 
-def state_vector(situation: dict, spatial: bool = False) -> list:
+def state_vector(situation: dict, spatial: bool = False, advance: bool = False) -> list:
     vector = [min(situation[who][key], cap) / cap for who in ("own", "enemy") for key, cap in CAPS.items()]
     vector.append(min(situation["minerals"], MINERALS_CAP) / MINERALS_CAP)
     if spatial:
         vector += [situation["enemy_dist"], situation["own_dist"]]
+    if advance:
+        vector.append(situation["enemy_advance"])
     return vector
 
 
-def intent(situation: dict, spatial: bool = False) -> str:
+def intent(situation: dict, spatial: bool = False, advance: bool = False) -> str:
     """The side and the enemy's posture, e.g. "blue|workers", "blue|rush" (spatial), or "blue|army:ranged"."""
     enemy = situation["enemy"]
     army = {unit: enemy[unit] for unit in ("light", "heavy", "ranged") if enemy[unit]}
@@ -118,7 +129,11 @@ def intent(situation: dict, spatial: bool = False) -> str:
     elif enemy["barrack"]:
         posture = "barrack"
     elif enemy["worker"]:
-        posture = "rush" if spatial and situation["enemy_dist"] <= RUSH_DIST else "workers"
+        is_rush = spatial and (
+            situation["enemy_dist"] <= RUSH_DIST
+            or (advance and situation["enemy_dist"] <= 0.45 and situation["enemy_advance"] >= 0.30)
+        )
+        posture = "rush" if is_rush else "workers"
     else:
         posture = "none"
     return f"{situation['side']}|{posture}"
@@ -206,14 +221,14 @@ def plan_signatures(plan: str) -> tuple:
     return tuple(sorted(signatures(parse_task(plan, verbose=False))))
 
 
-def with_keys(record: dict, spatial: bool = False) -> dict:
+def with_keys(record: dict, spatial: bool = False, advance: bool = False) -> dict:
     """A pool record with its recall keys: side, state vector, intent and signature set."""
     situation = parse_situation(record["situation"])
     keyed = {
         **record,
         "side": situation["side"],
-        "state": state_vector(situation, spatial=spatial),
-        "intent": intent(situation, spatial=spatial),
+        "state": state_vector(situation, spatial=spatial, advance=advance),
+        "intent": intent(situation, spatial=spatial, advance=advance),
         "signature_set": set(record.get("signatures", [])),
     }
     if "plan" in record:
@@ -222,12 +237,12 @@ def with_keys(record: dict, spatial: bool = False) -> dict:
     return keyed
 
 
-def query(obs_text: str, used: set, spatial: bool = False) -> dict:
+def query(obs_text: str, used: set, spatial: bool = False, advance: bool = False) -> dict:
     """The recall keys of the current situation; used: the signatures this game has used."""
-    return with_keys({"situation": obs_text, "signatures": sorted(used)}, spatial=spatial)
+    return with_keys({"situation": obs_text, "signatures": sorted(used)}, spatial=spatial, advance=advance)
 
 
-def step_keys(step: dict, spatial: bool = False) -> tuple:
+def step_keys(step: dict, spatial: bool = False, advance: bool = False) -> tuple:
     """(intent, plan_hash, plan_sigs) of an outcome step, keyed as with_keys keys an experience.
 
     A step holds the situation and plan text, so its keys are recomputed with the current code
@@ -236,19 +251,20 @@ def step_keys(step: dict, spatial: bool = False) -> tuple:
     """
     if "situation" in step and "plan" in step:
         situation = parse_situation(step["situation"])
-        return intent(situation, spatial=spatial), plan_hash(step["plan"]), plan_signatures(step["plan"])
+        return intent(situation, spatial=spatial, advance=advance), plan_hash(step["plan"]), plan_signatures(step["plan"])
     return step["intent"], step["plan_hash"], tuple(step["sigs"])
 
 
 def apply_utility(experiences: list, outcomes: list, spatial: bool = False,
-                  empirical_prior: bool = False) -> None:
-    """Attach smoothed empirical win-rate `utility` in (0, 1) to each experience from past outcomes.
+                  empirical_prior: bool = False, lcb: bool = False, advance: bool = False) -> None:
+    """Attach smoothed empirical win-rate `utility` in [0, 1) to each experience from past outcomes.
 
-    Each outcome game contributes at most once per (intent, plan_hash) and per (intent, plan_sigs),
-    using hierarchical Beta smoothing: exact-plan wins/uses backed off to plan-signature win rate.
-    spatial must match the experiences' keys (with_keys). When empirical_prior=True, the Beta prior
-    mean is calibrated to the pool's base win rate p0 instead of 0.5, preventing untested plans from
-    outscoring tested plans on low-win-rate maps.
+    Each outcome game contributes at most once per (intent, plan_hash) and per (intent, plan_sigs).
+    - Default (`seer_fb`): hierarchical Beta smoothing with p0=0.5, m=2.
+    - `empirical_prior=True` (`seer_eb`): base-rate prior p0=(W+1)/(N+2), m=10.
+    - `lcb=True` (`seer_v3`): exact-plan Empirical-Bayes Lower Confidence Bound (p0, m=3,
+      u = max(0, mu - sqrt(mu*(1-mu)/(n+m+1)))), preventing winner's-curse selection bias and
+      signature-backoff hijacking while preserving fast adaptation on multi-win discoveries.
     """
     plan_stats = defaultdict(lambda: [0, 0])  # (intent, plan_hash) -> [wins, games]
     sig_stats = defaultdict(lambda: [0, 0])   # (intent, plan_sigs) -> [wins, games]
@@ -258,7 +274,7 @@ def apply_utility(experiences: list, outcomes: list, spatial: bool = False,
         total_wins += won
         seen_plans, seen_sigs = set(), set()
         for step in outcome.get("steps", []):
-            step_intent, step_hash, step_sigs = step_keys(step, spatial=spatial)
+            step_intent, step_hash, step_sigs = step_keys(step, spatial=spatial, advance=advance)
             key_p = (step_intent, step_hash)
             key_s = (step_intent, step_sigs)
             if key_p not in seen_plans:
@@ -269,7 +285,16 @@ def apply_utility(experiences: list, outcomes: list, spatial: bool = False,
                 seen_sigs.add(key_s)
                 sig_stats[key_s][0] += won
                 sig_stats[key_s][1] += 1
-    p0 = (total_wins + 1.0) / (len(outcomes) + 2.0) if empirical_prior else 0.5
+    p0 = (total_wins + 1.0) / (len(outcomes) + 2.0) if (empirical_prior or lcb) else 0.5
+    if lcb:
+        prior_m = 3.0
+        for exp in experiences:
+            w_p, n_p = plan_stats.get((exp["intent"], exp.get("plan_hash", "")), (0, 0))
+            mu = (w_p + prior_m * p0) / (n_p + prior_m)
+            std = math.sqrt(mu * (1.0 - mu) / (n_p + prior_m + 1.0))
+            exp["utility"] = max(0.0, mu - std)
+            exp["utility_n"] = n_p
+        return
     prior_m = 10.0 if empirical_prior else 2.0
     for exp in experiences:
         w_p, n_p = plan_stats.get((exp["intent"], exp.get("plan_hash", "")), (0, 0))
@@ -307,7 +332,8 @@ def seed_records(examples: str, map_name: str) -> list:
 
 
 def recall(experiences: list, current: dict, weights, k: int,
-           dedup_plan: bool = False, filter_side: bool = False, prefer_fast: bool = False) -> list:
+           dedup_plan: bool = False, filter_side: bool = False, prefer_fast: bool = False,
+           gate_utility: bool = False, diverse_opening: bool = False) -> list:
     """The top k experiences for the current keys, at most one per game, best first:
     [(score, s1, s2, s3, experience)].
 
@@ -315,6 +341,8 @@ def recall(experiences: list, current: dict, weights, k: int,
     dedup_plan keeps at most one experience per unique plan string.
     filter_side restricts non-seed experiences to current["side"].
     prefer_fast breaks score ties by shorter end_step before recency.
+    gate_utility multiplies the utility term by s1^2 so mismatched states cannot hijack top-1.
+    diverse_opening ensures the opening-step (empty signature_set) menu prioritizes distinct plan_sigs.
     """
     if k <= 0:
         return []
@@ -333,7 +361,8 @@ def recall(experiences: list, current: dict, weights, k: int,
         s2 = len(used & exp["signature_set"]) / len(used) if used else 0.0
         s3 = float(current["intent"] == exp["intent"])
         u = exp.get("utility", 0.5)
-        score = w1 * s1 + w2 * s2 + w3 * s3 + w4 * u
+        u_term = (s1 * s1 * u) if gate_utility else u
+        score = w1 * s1 + w2 * s2 + w3 * s3 + w4 * u_term
         scored.append((score, index, s1, s2, s3, exp))
     if prefer_fast:
         scored.sort(key=lambda item: (
@@ -343,18 +372,25 @@ def recall(experiences: list, current: dict, weights, k: int,
         ))
     else:
         scored.sort(key=lambda item: (-item[0], -item[1]))  # ties: the newer experience
-    chosen, games, plans = [], set(), set()
-    for score, _, s1, s2, s3, exp in scored:
-        if exp["game"] in games:
-            continue
-        if dedup_plan and exp["plan"] in plans:
-            continue
-        games.add(exp["game"])
-        if dedup_plan:
-            plans.add(exp["plan"])
-        chosen.append((score, s1, s2, s3, exp))
-        if len(chosen) == k:
-            break
+    chosen, games, plans, seen_sigs = [], set(), set(), set()
+    opening = diverse_opening and not current["signature_set"]
+    passes = (True, False) if opening else (False,)
+    for require_new_sig in passes:
+        for score, _, s1, s2, s3, exp in scored:
+            if exp["game"] in games:
+                continue
+            if dedup_plan and exp["plan"] in plans:
+                continue
+            if require_new_sig and exp.get("plan_sigs") in seen_sigs:
+                continue
+            games.add(exp["game"])
+            if dedup_plan:
+                plans.add(exp["plan"])
+            if require_new_sig:
+                seen_sigs.add(exp.get("plan_sigs"))
+            chosen.append((score, s1, s2, s3, exp))
+            if len(chosen) == k:
+                return chosen
     return chosen
 
 

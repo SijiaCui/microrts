@@ -1,0 +1,14 @@
+# Independent replicate (seed 2) of seer_v2 on basesWorkers16x16 to quantify run-to-run variance.
+
+blue: [Qwen/Qwen3-8B@seer_v2]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers16x16]
+rounds: 4
+batches: 10
+jobs: 4
+
+args:
+  max_steps: 4000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 512

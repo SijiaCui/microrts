@@ -1,0 +1,17 @@
+# Frozen B10 final-pool evaluation of seer_v3 on basesWorkers8x8 against 5 training bots +
+# unseen champion bot mayari (20 rounds each = 120 games). Compares directly against
+# frozen_seer_fb_8x8 (0.550) and frozen_seer_fb_b6_8x8 (0.729).
+
+blue: [Qwen/Qwen3-8B@seer_v3]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI, mayari]
+maps: [basesWorkers8x8]
+rounds: 20
+jobs: 4
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256
+  freeze_experience: true
+  experience_dir: runs/seer_v3_8x8/experience

@@ -103,9 +103,11 @@ def load_args():
     # output: runs/<exp>/
     parser.add_argument("--exp", type=str, default=config["exp"])
 
-    # experience pool of SEER methods: <experience_dir>/<player>.jsonl
+    # experience pool of SEER methods: <experience_dir>/<player>.jsonl (or explicit --experience_file)
     parser.add_argument("--experience_dir", type=str, default=None,
                         help="default runs/<exp>/experience; point it at another pool to reuse it")
+    parser.add_argument("--experience_file", type=str, default=None,
+                        help="explicit JSONL pool file path (overrides experience_dir/<player>.jsonl)")
     parser.add_argument("--freeze_experience", action=argparse.BooleanOptionalAction, default=False,
                         help="recall from the pool but never add to it")
     parser.add_argument("--batch", type=int, default=None,
@@ -119,8 +121,10 @@ def player_label(name: str, method: str = None) -> str:
     return name if method is None else f"{name}@{method}"
 
 
-def experience_path(exp: str, label: str, experience_dir: str = None) -> str:
-    """The pool file of player `label`: <experience_dir, default runs/<exp>/experience>/<label>.jsonl."""
+def experience_path(exp: str, label: str, experience_dir: str = None, experience_file: str = None) -> str:
+    """The pool file of player `label`: experience_file if given, else <experience_dir>/<label>.jsonl."""
+    if experience_file:
+        return experience_file
     directory = experience_dir or os.path.join("runs", exp.replace("/", "-"), "experience")
     return os.path.join(directory, label.replace("/", "-") + ".jsonl")
 
@@ -129,7 +133,7 @@ def agent_options(args, label: str, opponent: str) -> dict:
     """make_agent options from the CLI for player `label` against player `opponent`:
     its experience pool (SEER methods) and the opponent's label."""
     return {
-        "experience_path": experience_path(args.exp, label, args.experience_dir),
+        "experience_path": experience_path(args.exp, label, args.experience_dir, args.experience_file),
         "batch": args.batch,
         "freeze": args.freeze_experience,
         "opponent": opponent,

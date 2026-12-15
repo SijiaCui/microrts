@@ -1,0 +1,16 @@
+# Causal ablation: pure top-1 plan copy (0 LLM calls) vs unseen champion bot mayari on basesWorkers8x8
+# (using frozen seer_fb B10 pool). Tests whether zero-LLM retrieval generalizes to unseen opponents.
+
+blue: [Qwen/Qwen3-8B@seer_fb_copy]
+red: [mayari]
+maps: [basesWorkers8x8]
+rounds: 20
+jobs: 6
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256
+  freeze_experience: true
+  experience_file: runs/seer_fb_8x8/experience/Qwen-Qwen3-8B@seer_fb.jsonl

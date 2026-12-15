@@ -1,0 +1,14 @@
+# SEER v3 (zero-seed) on melee8x8Mixed6, independent replicate seed 3.
+
+blue: [Qwen/Qwen3-8B@seer_v3]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [melee8x8Mixed6]
+rounds: 4
+batches: 10
+jobs: 4
+
+args:
+  max_steps: 1000
+  tasks_update_interval: 50
+  temperature: 0.7
+  max_tokens: 256

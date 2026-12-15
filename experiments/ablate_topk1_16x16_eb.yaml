@@ -1,0 +1,16 @@
+# Causal ablation: top_k=1 + LLM on frozen seer_eb_16x16 pool (basesWorkers16x16, 100 games).
+# Completes the 16x16 causal triangle: top_k=4 (0.350) vs top_k=1 (?) vs copy_top1 (0.660).
+
+blue: [Qwen/Qwen3-8B@seer_fb_k1]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers16x16]
+rounds: 20
+jobs: 4
+
+args:
+  max_steps: 4000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 512
+  freeze_experience: true
+  experience_file: runs/seer_eb_16x16/experience/Qwen-Qwen3-8B@seer_eb.jsonl

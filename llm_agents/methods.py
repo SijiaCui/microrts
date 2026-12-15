@@ -10,6 +10,7 @@ If the agent has end_game(won, game), the game loop calls it once the game is ov
 To add a method: write a class here (or subclass PromptAgent) and add it to METHODS.
 """
 import os
+import random
 
 import yaml
 
@@ -83,6 +84,15 @@ class SeerAgent:
       weighted as a 4th score term `u` (hierarchical smoothed empirical win rate).
     - seer_eb / seer_opp_eb: seer_fb with Empirical-Bayes base-rate prior `p0` and
       tighter feedback weight (0.35, 0.25, 0.25, 0.15) to avoid churn on low-win-rate maps.
+    - seer_v3 / seer_opp_v3: exact-plan Empirical-Bayes LCB utility (p0, m=3, mu - std),
+      similarity-gated utility (s1^2 * u), opening-menu signature diversity, and enemy_advance
+      spatial rush feature.
+    - seer_v3_k1: seer_v3 with top_k=1 (isolates single-example focus without menu distraction).
+    - seer_hybrid: seer_v3_k1 plus confidence-gated direct top-1 execution (0 LLM calls when
+      non-seed s1>=0.90, s3=1, n>=2, u>=max(0.25, p0-0.05), with 25% online exploration rate
+      and 100% direct exploitation when frozen).
+    - seer_fb_k1 / seer_fb_copy: causal ablation variants of seer_fb (top_k=1 menu size, or
+      direct top-1 plan copy without calling the LLM when recalled is non-empty).
     options: experience_path (the pool's JSONL file; None keeps nothing), batch (recall
     only experience of earlier sweep batches), freeze (never add to the pool), opponent
     (the opponent's player label).
@@ -101,9 +111,18 @@ class SeerAgent:
         same_opponent = method.startswith("seer_opp")
         with_tips = method.endswith("_w_tips")
         base = method[:-7] if with_tips else method
+        self.copy_top1 = base == "seer_fb_copy"
+        self.hybrid = base == "seer_hybrid"
+        self.top_k = 1 if base in ("seer_fb_k1", "seer_v3_k1", "seer_hybrid") else self.top_k
         self.eb = base.endswith("_eb")
-        self.v2 = base in ("seer_v2", "seer_fb", "seer_opp_fb", "seer_eb", "seer_opp_eb")
-        self.use_feedback = base.endswith(("_fb", "_eb"))
+        self.lcb = base in ("seer_v3", "seer_opp_v3", "seer_v3_k1", "seer_hybrid")
+        self.v2 = base in (
+            "seer_v2", "seer_fb", "seer_opp_fb", "seer_eb", "seer_opp_eb",
+            "seer_v3", "seer_opp_v3", "seer_v3_k1", "seer_hybrid", "seer_fb_k1", "seer_fb_copy",
+        )
+        self.use_feedback = base.endswith(("_fb", "_eb", "_v3")) or base in (
+            "seer_fb_k1", "seer_fb_copy", "seer_v3_k1", "seer_hybrid",
+        )
         self.weights = self.eb_weights if self.eb else self.fb_weights if self.use_feedback else self.weights
         self.template = PROMPT_TEMPLATES["few_shot_w_tips" if with_tips else "few_shot"]
         self.empty_template = PROMPT_TEMPLATES["zero_shot_w_tips" if with_tips else "zero_shot"]
@@ -112,10 +131,14 @@ class SeerAgent:
         self.pool = exp.ExperiencePool(experience_path, batch, freeze, opponent=opponent if same_opponent else None)
         seeds = exp.seed_records(few_shot["EXAMPLES"], map_name) if few_shot.get("EXAMPLES") else []
         stored = self.pool.load(map_name, dedup=self.v2)
-        self.experiences = [exp.with_keys(record, spatial=self.v2) for record in seeds + stored]
+        self.experiences = [exp.with_keys(record, spatial=self.v2, advance=self.lcb) for record in seeds + stored]
         outcomes = self.pool.load_outcomes(map_name) if self.use_feedback else []
+        self.p0 = (sum(1 for o in outcomes if o.get("won")) + 1.0) / (len(outcomes) + 2.0)
         if self.use_feedback:
-            exp.apply_utility(self.experiences, outcomes, spatial=self.v2, empirical_prior=self.eb)
+            exp.apply_utility(
+                self.experiences, outcomes, spatial=self.v2,
+                empirical_prior=self.eb, lcb=self.lcb, advance=self.lcb,
+            )
         self.pool_info = (
             f"Experience pool: {len(seeds)} seed + {len(stored)} stored plans"
             + (f" + {len(outcomes)} outcomes" if self.use_feedback else "")
@@ -134,7 +157,7 @@ class SeerAgent:
         self.plans += 1
         if not plan_index:
             print(self.pool_info)
-        current = exp.query(obs_text, self.used, spatial=self.v2)
+        current = exp.query(obs_text, self.used, spatial=self.v2, advance=self.lcb)
         recalled = exp.recall(
             self.experiences,
             current,
@@ -143,10 +166,13 @@ class SeerAgent:
             dedup_plan=self.v2,
             filter_side=self.v2,
             prefer_fast=self.v2,
+            gate_utility=self.lcb,
+            diverse_opening=self.lcb,
         )
         if self.use_feedback:
             w1, w2, w3, w4 = self.weights
-            print(f"Recalled {len(recalled)} experiences (score = {w1:.2f}*s1 + {w2:.2f}*s2 + {w3:.2f}*s3 + {w4:.2f}*u):")
+            u_label = "s1^2*u" if self.lcb else "u"
+            print(f"Recalled {len(recalled)} experiences (score = {w1:.2f}*s1 + {w2:.2f}*s2 + {w3:.2f}*s3 + {w4:.2f}*{u_label}):")
             for score, s1, s2, s3, e in recalled:
                 print(f"- {score:.3f} = {s1:.2f} / {s2:.2f} / {s3:.0f} / {e.get('utility', 0.5):.2f} | {e['game']} plan {e['plan_index']}")
         else:
@@ -160,8 +186,27 @@ class SeerAgent:
             observation=obs_text,
             fight_for=utils.FIGHT_FOR,
         )
+        direct_copy = self.copy_top1 and bool(recalled)
+        if self.hybrid and recalled:
+            _, top_s1, _, top_s3, top_e = recalled[0]
+            confident = (
+                not top_e["game"].startswith("seed:")
+                and top_s1 >= 0.90
+                and top_s3 >= 1.0
+                and top_e.get("utility_n", 0) >= 2
+                and top_e.get("utility", 0.0) >= max(0.25, self.p0 - 0.05)
+            )
+            if confident and (self.pool.freeze or random.random() >= 0.25):
+                direct_copy = True
+                print(
+                    f"Hybrid gate: direct copy (s1={top_s1:.2f}, u={top_e.get('utility', 0.0):.2f}, "
+                    f"n={top_e.get('utility_n', 0)}, p0={self.p0:.2f})"
+                )
         print(prompt)
-        response = self.llm(prompt)
+        if direct_copy:
+            response = recalled[0][4]["plan"]
+        else:
+            response = self.llm(prompt)
         tasks = exp.filter_tasks(parse_task(response, verbose=False), obs_text)[: exp.MAX_PLAN_TASKS]
         plan_sigs = exp.signatures(tasks)
         self.used |= plan_sigs
@@ -215,7 +260,13 @@ class SeerAgent:
 
 METHODS = {name: PromptAgent for name in PROMPT_TEMPLATES}
 METHODS["few_shot_w_reflect"] = ReflectAgent
-for _name in ("seer", "seer_w_tips", "seer_opp", "seer_v2", "seer_fb", "seer_fb_w_tips", "seer_opp_fb", "seer_eb", "seer_opp_eb"):
+for _name in (
+    "seer", "seer_w_tips", "seer_opp", "seer_v2",
+    "seer_fb", "seer_fb_w_tips", "seer_opp_fb",
+    "seer_eb", "seer_opp_eb",
+    "seer_v3", "seer_opp_v3", "seer_v3_k1", "seer_hybrid",
+    "seer_fb_k1", "seer_fb_copy",
+):
     METHODS[_name] = SeerAgent
 
 

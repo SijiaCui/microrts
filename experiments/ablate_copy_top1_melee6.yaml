@@ -1,0 +1,15 @@
+# Causal ablation: pure top-1 plan copy (0 LLM calls) on frozen seer_fb melee8x8Mixed6 pool.
+
+blue: [Qwen/Qwen3-8B@seer_fb_copy]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [melee8x8Mixed6]
+rounds: 20
+jobs: 6
+
+args:
+  max_steps: 1000
+  tasks_update_interval: 50
+  temperature: 0.7
+  max_tokens: 256
+  freeze_experience: true
+  experience_file: runs/seer_fb_melee6/experience/Qwen-Qwen3-8B@seer_fb.jsonl
