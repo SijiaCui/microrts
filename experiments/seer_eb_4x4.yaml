@@ -1,0 +1,17 @@
+# SEER Empirical-Bayes (seer_eb, zero-seed) on basesWorkers4x4.
+# Run:  python -m benchmark.sweep experiments/seer_eb_4x4.yaml  (needs FLOW_API_KEY)
+# Plot: python -m benchmark.plot_batches runs/seer_4x4 runs/seer_eb_4x4 --baselines runs/baselines_4x4 \
+#         --out runs/seer_eb_4x4/self_improvement.png
+
+blue: [Qwen/Qwen3-8B@seer_eb]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers4x4]
+rounds: 4
+batches: 10
+jobs: 5
+
+args:
+  max_steps: 1000
+  tasks_update_interval: 50
+  temperature: 0.7
+  max_tokens: 256

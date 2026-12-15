@@ -1,0 +1,14 @@
+# Zero-shot baseline on basesWorkers4x4 (fast micro-economy + immediate rush, no _few_shot.yaml).
+# Run: python -m benchmark.sweep experiments/baselines_4x4.yaml  (needs FLOW_API_KEY)
+
+blue: [Qwen/Qwen3-8B@zero_shot]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers4x4]
+rounds: 10
+jobs: 5
+
+args:
+  max_steps: 1000
+  tasks_update_interval: 50
+  temperature: 0.7
+  max_tokens: 256

@@ -9,7 +9,7 @@ A microRTS environment for researching and benchmarking LLM agents in real-time 
 ## Setup and commands
 
 ```bash
-uv sync                      # core deps; extras: --extra all-llm (anthropic, gemini), --extra video
+uv sync                      # core deps; extras: --extra all-llm (anthropic, gemini), --extra video, --extra plot
 bash build.sh                # compile Java microRTS -> gym_microrts/microrts/microrts.jar (needs a JDK; on macOS it falls back to Homebrew openjdk)
 ```
 
@@ -19,11 +19,12 @@ Always run scripts as modules from the repo root (`python -m benchmark.<script>`
 # Quick smoke test, no API key needed
 python -m benchmark.aibot_vs_aibot --blue coacAI --red workerRushAI --map basesWorkers8x8 --max_steps 300
 
-python -m benchmark.llm_vs_aibot --blue Qwen/Qwen3-8B --blue_method zero_shot --red coacAI --map basesWorkers8x8 [--save_replay]
+python -m benchmark.llm_vs_aibot --blue Qwen/Qwen3-8B --blue_method zero_shot --red coacAI --map basesWorkers8x8 [--no-save_replay]
 python -m benchmark.llm_vs_llm --blue <model> --blue_method zero_shot --red <model> --red_method few_shot
 python -m benchmark.sweep experiments/<name>.yaml [--dry_run]   # an experiment: many games, in parallel
 python -m benchmark.evaluate runs/<exp> [runs/<exp2> ...]       # report: leaderboard, head to head, by map (summary.md)
 python -m benchmark.extract_results runs/<exp>                  # writes results.log and results.csv there
+python -m benchmark.analysis [--only 01 05] [--refresh]          # report figures and tables -> runs/reports (needs the plot extra)
 python -m llm_agents.llm Qwen/Qwen3-8B                          # check an API key and endpoint
 ```
 
@@ -76,9 +77,20 @@ env.step(np.array(actions_of_all_llm_sides))
 
 ### LLM layer (`llm_agents/`)
 
-- **Methods** (`methods.py`): `METHODS` maps a method name to a class built as `Method(llm, map_name, method)` with `run(obs_text) -> reply`. One agent plays the whole game, so a method can keep memory in `self`. `PromptAgent` makes one call per plan with the method's template; `ReflectAgent` overrides `choose_tips` to ask the LLM for tips first. To add a method, add a class and register it in `METHODS`; the CLI choices and the sweep pick it up from there.
+- **Methods** (`methods.py`): `METHODS` maps a method name to a class built as `Method(llm, map_name, method, **options)` with `run(obs_text) -> reply`. One agent plays the whole game, so a method can keep memory in `self`. `PromptAgent` makes one call per plan with the method's template; `ReflectAgent` overrides `choose_tips` to ask the LLM for tips first. To add a method, add a class and register it in `METHODS`; the CLI choices and the sweep pick it up from there.
+  - `options` come from `agent_options` in `benchmark/utils.py` (the runners pass them; the sweep's pre-check passes none). Methods that don't use them ignore them.
+  - If an agent has `end_game(won, game, end_step=...)`, `run_game` calls it after the game, before the `Game over` line.
+- **SEER** (`seer`, `seer_w_tips`, `seer_opp`, `seer_v2`, `seer_fb`, `seer_fb_w_tips`, `seer_opp_fb`, `seer_eb`, `seer_opp_eb`; `SeerAgent` and `experience.py`) learns across games:
+  - The plans of each won game are appended to the player's pool, `<experience_dir>/<player>.jsonl` (default `runs/<exp>/experience/`), under a file lock.
+  - Before each plan it recalls the top 4 plans of the same map, at most one per game, by the mean of state similarity, task-signature coverage and intent match (side + enemy posture; `*_fb` / `*_eb` use a weighted sum with a 4th term, below), and uses them as the few-shot examples.
+  - `seer_opp*` load only records whose `opponent` (the opponent's player label, from `agent_options`) is the current one.
+  - `seer_v2` adds plan-level deduplication, faster-win (`end_step`) tie-breaking, same-side filtering for stored records, pool deduplication, and spatial distances / rush posture in `s1` and `s3`.
+  - `seer_fb` / `seer_fb_w_tips` / `seer_opp_fb` build on `seer_v2` by appending one `type: "outcome"` record per game (wins and losses, with the situation and plan of each step) and adding hierarchical smoothed empirical win rate `u` as a 4th term (`0.30*s1 + 0.25*s2 + 0.25*s3 + 0.20*u`).
+  - `seer_eb` / `seer_opp_eb` calibrate the Beta prior mean of `u` to the pool's empirical base win rate `p0` with prior strength `m = 10` and tighter weights (`0.35*s1 + 0.25*s2 + 0.25*s3 + 0.15*u`).
+  - Recall keys are recomputed on load from the stored situation and plan text (`parse_situation` reads the `obs2text` format), for experiences and outcome steps alike, so changing `parse_situation`, `state_vector` or `intent` (e.g. `RUSH_DIST`) needs no pool migration. Two things are stored as computed, and changing `signature()` makes them stale: the cumulative `signatures` of experiences (used by `s2`), and the `intent` / `plan_hash` / `sigs` of outcome steps written before steps kept their text (e.g. `runs/seer_fb_8x8`).
+  - The pool is read once, when the agent is created. With `--batch b` it loads only records of earlier batches; `--freeze_experience` never writes. Seeds are the map's few-shot examples, kept in memory and never written.
 - **Clients** (`llm.py`): `make_llm` picks a client by substring of the model name, checked in order:
-  - `qwen` goes to SiliconFlow, keyed by `FLOW_API_KEY`. `Qwen2-72B-Instruct` uses `QWEN2_BASE` instead when that is set. Qwen3 models are sent `enable_thinking=False`.
+  - `qwen` goes to SiliconFlow, keyed by `FLOW_API_KEY`. `Qwen2-72B-Instruct` uses `QWEN2_BASE` instead when that is set. Qwen3 models default to `enable_thinking=False`; append `+think` (or `+think<budget>`, default 1024) to enable thinking with `max_tokens >= budget + 1024` and `timeout=120s`.
   - `gpt` / `o1` use `OPENAI_API_BASE` / `OPENAI_API_KEY`.
   - `deepseek` uses `DEEPSEEK_API_KEY`.
   - `claude` / `gemini` go through `api.openai-proxy.org` with `OPENAI_API_KEY` and need the `all-llm` extra.
@@ -86,7 +98,7 @@ env.step(np.array(actions_of_all_llm_sides))
 - A missing provider key raises at startup: `make_llm` never passes `api_key=None`, which would make the OpenAI SDK send `OPENAI_API_KEY` to that provider.
 - Prompts:
   - `PROMPT_TEMPLATES` in `llm_agents/prompts.py` are `str.format` strings built from sections of `configs/prompts/base_template.yaml`. Literal braces in the templates must be written as `{{ }}`.
-  - Every method except `zero_shot` loads `configs/prompts/<map_name>_few_shot.yaml` (`EXAMPLES`, `TIPS`) when the agent is created. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`.
+  - Every method except `zero_shot` and non-tips SEER methods (`seer`, `seer_opp`, `seer_v2`, `seer_fb`, `seer_opp_fb`, `seer_eb`, `seer_opp_eb`) requires `configs/prompts/<map_name>_few_shot.yaml` (`EXAMPLES`, `TIPS`) when the agent is created; those SEER methods use it as seeds if it exists. That file exists only for `basesWorkers8x8` and `basesWorkers16x16`.
   - `few_shot_w_reflect` makes an extra LLM call for every plan, to pick tips.
 - Changing the prompt YAML changes the benchmark. Results from before and after a change are not comparable.
 
@@ -94,13 +106,14 @@ env.step(np.array(actions_of_all_llm_sides))
 
 - A player is named by its bot name or `model@method` (`player_label`). `make_run_dir` creates `runs/<exp>/<blue>_vs_<red>/<map>_<i>/` with `configs.yaml`, numbering `<i>` safely when games run in parallel. Slashes in model names become dashes. `--exp` defaults to `adhoc`.
 - `run_game` redirects stdout to `run.log` in that folder, so any `print` inside the game goes to the log, not the terminal. At the end it prints `<winner> | <run_dir>` to the terminal.
-- `sweep.py` plays an experiment YAML from `experiments/`. Every blue × red × map combination is played `rounds` times, with `jobs` games in parallel. Each game is a subprocess, because there is one JVM per process. The pair decides the runner (bot vs bot, LLM vs bot, or LLM vs LLM); an AI bot can't play blue against an LLM. Names, API keys and few-shot files are checked before any game starts, by building each LLM player's agent on each map. The experiment's name is its file name, and its games go to `runs/<name>/`. At the end the sweep runs `evaluate` there.
-- `extract_results.py` writes `results.log` and `results.csv` (one row per game: both sides' metrics, and `llm_errors`, the count of `LLM response error` plans). It returns the rows and the run folders without a result.
-- `evaluate.py` runs `extract_results` on one or more folders and writes a Markdown report (`summary.md`). It scores each player from its own side (win 1, draw 0.5, loss 0, with a Wilson interval) and leaves mirror games out. `docs/evaluation.md` is the user guide for experiments and reading the report.
+- `sweep.py` plays an experiment YAML from `experiments/`. Every blue × red × map combination is played `rounds` times, with `jobs` games in parallel. `args` become runner flags (`false` → `--no-<flag>`), and `map_args` overrides them per map. With `batches: B` the whole grid is played B times in a row, each batch waiting for the previous one, and its games get `--batch b`. Each game is a subprocess, because there is one JVM per process. The pair decides the runner (bot vs bot, LLM vs bot, or LLM vs LLM); an AI bot can't play blue against an LLM. Names, API keys and few-shot files are checked before any game starts, by building each LLM player's agent on each map; with `freeze_experience`, so is each SEER player's pool file, which must hold plans of each map. `batches` with `freeze_experience` is refused, because `--batch b` would hide the frozen pool's records of batch b and later. The experiment's name is its file name, and its games go to `runs/<name>/`. At the end the sweep runs `evaluate` there.
+- `extract_results.py` reads every game in a folder and (by default, `write=True`) writes `results.log` and `results.csv` (one row per game: both sides' metrics, `llm_errors`, the count of `LLM response error` plans, and `batch`, read from the run's `configs.yaml`). It returns the rows and the run folders without a result.
+- `evaluate.py` runs `extract_results` on one or more folders and writes a Markdown report (`summary.md`). It scores each player from its own side (win 1, draw 0.5, loss 0, with a Wilson interval) and leaves mirror games out. With batches it adds a "By batch" table; `plot_batches.py` plots it for one or more experiments (reading with `write=False`), with other experiments' LLM players as flat baselines (needs the `plot` extra). `docs/evaluation.md` is the user guide for experiments and reading the report.
 - `extract_results.py` parses the tail of each `run.log`, so keep these formats stable:
   - the last `Game over at N step! The winner is blue|red <name>` (or `Draw!`) line
   - the `Metric.display()` table printed after it
   - the `LLM response error` prefix of failed plans, counted anywhere in the log as `llm_errors`
   - It still scores older logs whose winner line has no side, by matching the `<blue>_vs_<red>` folder name.
-- `replay.py` (`--save_replay`) embeds the JSON of the frames and the LLM plans into one HTML template string, replacing `__REPLAY_DATA__`. It needs no display or FFmpeg. `--record_video` needs both.
-- `runs/` and `tmp/` are gitignored.
+- `benchmark/analysis` builds the figures (`figs/*.png`) and `tables.md` of the reports in `runs/reports/<NN_name>/`; each report's `README.md` is prose written by hand from them, so check its numbers after a rebuild. It reads the formal experiments (a `runs/<exp>` folder with an `experiments/<exp>.yaml`) from their `results.csv`, and parses the SEER `run.log`s (recalls, situations, replies) into `runs/.cache/` once; `--refresh` parses again. It depends on the `run.log` formats of `SeerAgent.run` (the `Experience pool:` and `Recalled` lines) and of the prompt template's situation and reply markers.
+- `replay.py` (`--save_replay`, enabled by default in `configs/configs.yaml`; disable with `--no-save_replay`) embeds the JSON of the frames and the LLM plans into one HTML template string, replacing `__REPLAY_DATA__`. It needs no display or FFmpeg. `--record_video` needs both.
+- `tmp/` is gitignored. `runs/` is a git submodule, the private repo `SijiaCui/microrts-runs` (`ignore = dirty`, so new games don't show in the parent's `git status`). To save results, commit and push inside `runs/`, then optionally `git add runs` in the parent to record the pointer. Don't commit while a sweep is running: it would catch unfinished games and experience pools being appended. Elsewhere, `git submodule update --init runs` fetches it, and `--remote` fetches the latest results.

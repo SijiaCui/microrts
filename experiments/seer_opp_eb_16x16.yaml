@@ -1,0 +1,15 @@
+# SEER Empirical-Bayes with same-opponent recall (seer_opp_eb) on basesWorkers16x16.
+# Run: python -m benchmark.sweep experiments/seer_opp_eb_16x16.yaml  (needs FLOW_API_KEY)
+
+blue: [Qwen/Qwen3-8B@seer_opp_eb]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers16x16]
+rounds: 4
+batches: 10
+jobs: 5
+
+args:
+  max_steps: 4000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 512

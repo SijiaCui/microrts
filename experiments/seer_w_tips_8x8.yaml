@@ -1,0 +1,17 @@
+# Baseline SEER + human tips on basesWorkers8x8.
+# Run:  python -m benchmark.sweep experiments/seer_w_tips_8x8.yaml  (needs FLOW_API_KEY)
+# Plot: python -m benchmark.plot_batches runs/seer_8x8 runs/seer_w_tips_8x8 runs/seer_fb_8x8 runs/seer_fb_w_tips_8x8 \
+#         --baselines runs/qwen3_8b_thinking_cmp --players Qwen/Qwen3-8B@few_shot Qwen/Qwen3-8B@few_shot_w_tips
+
+blue: [Qwen/Qwen3-8B@seer_w_tips]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 4
+batches: 10
+jobs: 5
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256

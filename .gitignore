@@ -15,7 +15,6 @@ data.json
 .vscode/
 .env
 *.log
-runs/
 backup*/
 *.zip
 .venv/

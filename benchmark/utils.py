@@ -91,13 +91,25 @@ def load_args():
     parser.add_argument("--max_tokens", type=int, default=int(config["llm_engine_max_tokens"]))
 
     # video / replay parameters
-    parser.add_argument("--record_video", action="store_true")
+    parser.add_argument("--record_video", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--video_fps", type=int, default=int(config["video_fps"]))
     parser.add_argument("--video_length", type=int, default=int(config["video_length"]))
-    parser.add_argument("--save_replay", action="store_true")
+    parser.add_argument(
+        "--save_replay",
+        action=argparse.BooleanOptionalAction,
+        default=bool(config.get("save_replay", True)),
+    )
 
     # output: runs/<exp>/
     parser.add_argument("--exp", type=str, default=config["exp"])
+
+    # experience pool of SEER methods: <experience_dir>/<player>.jsonl
+    parser.add_argument("--experience_dir", type=str, default=None,
+                        help="default runs/<exp>/experience; point it at another pool to reuse it")
+    parser.add_argument("--freeze_experience", action=argparse.BooleanOptionalAction, default=False,
+                        help="recall from the pool but never add to it")
+    parser.add_argument("--batch", type=int, default=None,
+                        help="set by sweep batches: recall only experience from earlier batches")
 
     return parser.parse_args()
 
@@ -105,6 +117,23 @@ def load_args():
 def player_label(name: str, method: str = None) -> str:
     """How a player is named in run folders, logs and sweeps: a bot name, or model@method."""
     return name if method is None else f"{name}@{method}"
+
+
+def experience_path(exp: str, label: str, experience_dir: str = None) -> str:
+    """The pool file of player `label`: <experience_dir, default runs/<exp>/experience>/<label>.jsonl."""
+    directory = experience_dir or os.path.join("runs", exp.replace("/", "-"), "experience")
+    return os.path.join(directory, label.replace("/", "-") + ".jsonl")
+
+
+def agent_options(args, label: str, opponent: str) -> dict:
+    """make_agent options from the CLI for player `label` against player `opponent`:
+    its experience pool (SEER methods) and the opponent's label."""
+    return {
+        "experience_path": experience_path(args.exp, label, args.experience_dir),
+        "batch": args.batch,
+        "freeze": args.freeze_experience,
+        "opponent": opponent,
+    }
 
 
 def make_run_dir(args, blue: str, red: str) -> str:
@@ -163,11 +192,19 @@ def run_game(env, agents: dict, args, run_dir: str, blue: str, red: str, map_pat
                         response = agent.run(obs_text)
                     except Exception as e:  # the game goes on without new tasks
                         response = f"LLM response error: {e!r}"
+                        reasoning = ""
+                    else:
+                        reasoning = getattr(getattr(agent, "llm", None), "last_reasoning", "")
                     print(response)
                     situation[side], _ = update_situation(situation[side], side_obs)
                     tasks[side] = check_task(parse_task(response), side_obs, situation[side])
                     if replay:
-                        replay.record_llm(step, side, response, tasks[side])
+                        replay_reply = (
+                            f"<think>\n{reasoning}\n</think>\n\n{response}"
+                            if reasoning
+                            else response
+                        )
+                        replay.record_llm(step, side, replay_reply, tasks[side])
                 else:  # drop finished tasks
                     tasks[side], situation[side] = update_tasks(
                         tasks[side], situation[side], side_obs
@@ -184,8 +221,6 @@ def run_game(env, agents: dict, args, run_dir: str, blue: str, red: str, map_pat
                 break
 
         env.close()
-        # extract_results reads the "Game over" line and the metric table after it
-        print("\n")
         # microRTS also gives blue -1 when both sides lose their last units on the same step
         red_alive = any(isinstance(unit, dict) for unit in obs_dict["red"].values())
         winner = (
@@ -193,6 +228,14 @@ def run_game(env, agents: dict, args, run_dir: str, blue: str, red: str, map_pat
             else f"red {red}" if reward[0] < 0 and red_alive
             else "draw"
         )
+        for side, agent in agents.items():  # e.g. SEER adds a won game to its experience
+            if hasattr(agent, "end_game"):
+                try:
+                    agent.end_game(won=winner.split()[0] == side, game=run_dir, end_step=step)
+                except Exception as e:
+                    print(f"end_game error ({side}): {e!r}")
+        # extract_results reads the "Game over" line and the metric table after it
+        print("\n")
         result = f"Draw! Between {blue} and {red}" if winner == "draw" else f"The winner is {winner}"
         print(f"Game over at {step} step! {result}")
         metric.display()

@@ -1,0 +1,22 @@
+# SEER self-improvement on basesWorkers8x8: Qwen3-8B recalls plans of its own won games.
+# 10 batches; each batch plays every bot 4 times (20 games), and the plans of its won games
+# are recalled from the next batch on. The pool starts from the 2 few-shot examples, so
+# batch 1 plays like few_shot. Same bots and args as qwen3_8b_thinking_cmp, whose
+# no-thinking players are the flat baselines in the plot.
+# Run:  python -m benchmark.sweep experiments/seer_8x8.yaml  (needs FLOW_API_KEY)
+# Plot: python -m benchmark.plot_batches runs/seer_8x8 --baselines runs/qwen3_8b_thinking_cmp \
+#         --players Qwen/Qwen3-8B@zero_shot Qwen/Qwen3-8B@zero_shot_w_tips Qwen/Qwen3-8B@few_shot Qwen/Qwen3-8B@few_shot_w_tips
+# The pool: runs/seer_8x8/experience/Qwen-Qwen3-8B@seer.jsonl
+
+blue: [Qwen/Qwen3-8B@seer]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 4
+batches: 10
+jobs: 5
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256

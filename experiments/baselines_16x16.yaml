@@ -1,0 +1,18 @@
+# Prompt-method baselines (no-thinking) on basesWorkers16x16 against 5 core AI bots.
+# Run: python -m benchmark.sweep experiments/baselines_16x16.yaml  (needs FLOW_API_KEY)
+
+blue:
+  - Qwen/Qwen3-8B@zero_shot
+  - Qwen/Qwen3-8B@zero_shot_w_tips
+  - Qwen/Qwen3-8B@few_shot
+  - Qwen/Qwen3-8B@few_shot_w_tips
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers16x16]
+rounds: 5
+jobs: 5
+
+args:
+  max_steps: 4000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 512

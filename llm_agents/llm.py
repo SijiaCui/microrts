@@ -10,12 +10,18 @@ class ChatLLM:
     def __init__(self, client: OpenAI, **request) -> None:
         self.client = client
         self.request = request
+        self.last_reasoning = ""
 
     def __call__(self, prompt: str) -> str:
+        self.last_reasoning = ""
         response = self.client.chat.completions.create(
             messages=[{"role": "user", "content": prompt}], **self.request
         )
-        return response.choices[0].message.content
+        message = response.choices[0].message
+        self.last_reasoning = getattr(message, "reasoning_content", None) or ""
+        if self.last_reasoning:
+            print(f"<think>\n{self.last_reasoning}\n</think>")
+        return message.content or ""
 
 
 class Claude:
@@ -64,35 +70,53 @@ def _key(*names: str) -> str:
     raise ValueError(f"Set {' or '.join(names)}")
 
 
+def _parse_thinking_suffix(engine: str):
+    """Split optional +think[N] suffix: ('Qwen/Qwen3-8B+think', True, 1024)."""
+    base, sep, suffix = engine.partition("+think")
+    if not sep:
+        return engine, False, None
+    if suffix and not suffix.isdigit():
+        raise ValueError(f"Invalid thinking suffix in model name: {engine}")
+    return base, True, int(suffix) if suffix else 1024
+
+
 def make_llm(engine: str, temperature: float, max_tokens: int):
     """Pick the client by the model name."""
-    name = engine.lower()
-    request = {"model": engine, "temperature": temperature, "max_tokens": max_tokens}
+    api_model, enable_thinking, thinking_budget = _parse_thinking_suffix(engine)
+    name = api_model.lower()
+    request = {"model": api_model, "temperature": temperature, "max_tokens": max_tokens}
     if "qwen" in name:
-        if engine == "Qwen2-72B-Instruct" and os.getenv("QWEN2_BASE"):
+        if api_model == "Qwen2-72B-Instruct" and os.getenv("QWEN2_BASE"):
             client = OpenAI(base_url=os.getenv("QWEN2_BASE"), api_key=_key("QWEN2_KEY"))
         else:  # SiliconFlow
             client = OpenAI(
                 base_url=os.getenv("SILICONFLOW_BASE_URL", "https://api.siliconflow.cn/v1"),
                 api_key=_key("FLOW_API_KEY", "QWEN2_KEY"),
-                timeout=30.0,
-                max_retries=2,
+                timeout=120.0 if enable_thinking else 60.0,
+                max_retries=3,
             )
         if "qwen3" in name:
-            request["extra_body"] = {"enable_thinking": False}
+            if enable_thinking:
+                request["extra_body"] = {
+                    "enable_thinking": True,
+                    "thinking_budget": thinking_budget,
+                }
+                request["max_tokens"] = max(max_tokens, thinking_budget + 1024)
+            else:
+                request["extra_body"] = {"enable_thinking": False}
         return ChatLLM(client, **request)
     if "gpt" in name or "o1" in name:
         client = OpenAI(base_url=os.getenv("OPENAI_API_BASE"), api_key=os.getenv("OPENAI_API_KEY"))
         if "gpt" not in name:  # o1 reasoning models
-            request = {"model": engine, "temperature": 1, "max_completion_tokens": 65536}
+            request = {"model": api_model, "temperature": 1, "max_completion_tokens": 65536}
         return ChatLLM(client, **request)
     if "deepseek" in name:
         client = OpenAI(base_url="https://api.deepseek.com", api_key=_key("DEEPSEEK_API_KEY"))
         return ChatLLM(client, **request)
     if "claude" in name:
-        return Claude(engine, temperature, max_tokens)
+        return Claude(api_model, temperature, max_tokens)
     if "gemini" in name:
-        return Gemini(engine, temperature, max_tokens)
+        return Gemini(api_model, temperature, max_tokens)
     raise ValueError(f"Unknown model: {engine}")
 
 
