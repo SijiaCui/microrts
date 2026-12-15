@@ -145,8 +145,8 @@ def main():
             args = game_args(config, map_name)
             if args.get("freeze_experience") and METHODS[method] is SeerAgent:
                 # a missing or misnamed pool would silently leave the seeds alone to recall
-                path = experience_path(exp, player, args.get("experience_dir"))
-                if not ExperiencePool(path).load(map_name):
+                path = experience_path(exp, player, args.get("experience_dir"), args.get("experience_file"))
+                if not ExperiencePool(path, batch=args.get("batch")).load(map_name):
                     sys.exit(f"sweep: {player} on {map_name}: frozen pool {path} is missing or has no plans of this map")
 
     failures = done = 0
