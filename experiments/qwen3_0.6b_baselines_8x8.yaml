@@ -1,0 +1,18 @@
+# Prompt baselines (Qwen3-0.6B) on basesWorkers8x8 against 5 core AI bots (100 games).
+# Run via vLLM: SILICONFLOW_BASE_URL=http://127.0.0.1:18000/v1 FLOW_API_KEY=vllm python -m benchmark.sweep experiments/qwen3_0.6b_baselines_8x8.yaml
+
+blue:
+  - Qwen/Qwen3-0.6B@zero_shot
+  - Qwen/Qwen3-0.6B@few_shot
+  - Qwen/Qwen3-0.6B@few_shot_w_tips
+  - Qwen/Qwen3-0.6B@few_shot_w_reflect
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 5
+jobs: 5
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256

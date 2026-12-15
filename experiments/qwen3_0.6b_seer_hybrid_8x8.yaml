@@ -1,0 +1,14 @@
+# Confidence-Gated Hybrid SEER (Qwen3-0.6B) online learning on basesWorkers8x8 (10 batches x 20 games = 200 games).
+
+blue: [Qwen/Qwen3-0.6B@seer_hybrid]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 4
+batches: 10
+jobs: 5
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256
