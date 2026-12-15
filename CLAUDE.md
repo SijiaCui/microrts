@@ -24,6 +24,7 @@ python -m benchmark.llm_vs_llm --blue <model> --blue_method zero_shot --red <mod
 python -m benchmark.sweep experiments/<name>.yaml [--dry_run]   # an experiment: many games, in parallel
 python -m benchmark.evaluate runs/<exp> [runs/<exp2> ...]       # report: leaderboard, head to head, by map (summary.md)
 python -m benchmark.extract_results runs/<exp>                  # writes results.log and results.csv there
+python -m benchmark.analysis [--only 01 05] [--refresh]          # report figures and tables -> runs/reports (needs the plot extra)
 python -m llm_agents.llm Qwen/Qwen3-8B                          # check an API key and endpoint
 ```
 
@@ -113,5 +114,6 @@ env.step(np.array(actions_of_all_llm_sides))
   - the `Metric.display()` table printed after it
   - the `LLM response error` prefix of failed plans, counted anywhere in the log as `llm_errors`
   - It still scores older logs whose winner line has no side, by matching the `<blue>_vs_<red>` folder name.
+- `benchmark/analysis` builds the figures (`figs/*.png`) and `tables.md` of the reports in `runs/reports/<NN_name>/`; each report's `README.md` is prose written by hand from them, so check its numbers after a rebuild. It reads the formal experiments (a `runs/<exp>` folder with an `experiments/<exp>.yaml`) from their `results.csv`, and parses the SEER `run.log`s (recalls, situations, replies) into `runs/.cache/` once; `--refresh` parses again. It depends on the `run.log` formats of `SeerAgent.run` (the `Experience pool:` and `Recalled` lines) and of the prompt template's situation and reply markers.
 - `replay.py` (`--save_replay`, enabled by default in `configs/configs.yaml`; disable with `--no-save_replay`) embeds the JSON of the frames and the LLM plans into one HTML template string, replacing `__REPLAY_DATA__`. It needs no display or FFmpeg. `--record_video` needs both.
 - `tmp/` is gitignored. `runs/` is a git submodule, the private repo `SijiaCui/microrts-runs` (`ignore = dirty`, so new games don't show in the parent's `git status`). To save results, commit and push inside `runs/`, then optionally `git add runs` in the parent to record the pointer. Don't commit while a sweep is running: it would catch unfinished games and experience pools being appended. Elsewhere, `git submodule update --init runs` fetches it, and `--remote` fetches the latest results.
