@@ -1,0 +1,14 @@
+# Independent replicate (seed 3) of seer_fb on basesWorkers8x8 for full 3-seed comparison vs seer_v3.
+
+blue: [Qwen/Qwen3-8B@seer_fb]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 4
+batches: 10
+jobs: 4
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256

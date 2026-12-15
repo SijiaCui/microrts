@@ -1,0 +1,16 @@
+# Confidence-Gated Hybrid SEER (seer_hybrid) on basesWorkers16x16 (10 batches x 20 games = 200 games).
+# Tests whether direct execution on high-confidence states breaks the 0.380 LLM ceiling on 16x16
+# while cutting API calls and retaining LLM exploration on novel states.
+
+blue: [Qwen/Qwen3-8B@seer_hybrid]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers16x16]
+rounds: 4
+batches: 10
+jobs: 4
+
+args:
+  max_steps: 4000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 512

@@ -1,0 +1,15 @@
+# SEER v3 on basesWorkers16x16, seed 1 (10 batches x 20 games = 200 games).
+# Tests whether EB-LCB + enemy_advance rush + s1^2 utility gate beats both seer_fb and seer_v2 on 16x16.
+
+blue: [Qwen/Qwen3-8B@seer_v3]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers16x16]
+rounds: 4
+batches: 10
+jobs: 4
+
+args:
+  max_steps: 4000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 512

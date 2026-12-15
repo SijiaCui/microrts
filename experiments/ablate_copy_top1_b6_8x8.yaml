@@ -1,0 +1,17 @@
+# Causal ablation: pure top-1 plan copy (0 LLM calls) on frozen seer_fb B6 peak pool (batch < 7).
+# Compares directly against ablate_topk1_b6_8x8 (k=1 + LLM) and frozen_seer_fb_b6_8x8 (k=4 + LLM).
+
+blue: [Qwen/Qwen3-8B@seer_fb_copy]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 20
+jobs: 6
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256
+  freeze_experience: true
+  batch: 7
+  experience_file: runs/seer_fb_8x8/experience/Qwen-Qwen3-8B@seer_fb.jsonl

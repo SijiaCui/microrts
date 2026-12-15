@@ -1,0 +1,17 @@
+# Causal ablation: top_k=1 menu size on frozen seer_fb B6 peak pool (basesWorkers8x8).
+# Isolates the effect of giving LLM a 4-plan menu (frozen_seer_fb_b6_8x8) vs only top-1.
+
+blue: [Qwen/Qwen3-8B@seer_fb_k1]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 20
+jobs: 4
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256
+  freeze_experience: true
+  batch: 7
+  experience_file: runs/seer_fb_8x8/experience/Qwen-Qwen3-8B@seer_fb.jsonl
