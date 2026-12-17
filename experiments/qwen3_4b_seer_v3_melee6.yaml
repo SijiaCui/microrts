@@ -1,0 +1,14 @@
+# seer_v3 (Qwen/Qwen3-4B) zero-seed online learning on melee8x8Mixed6 (200 games).
+
+blue: [Qwen/Qwen3-4B@seer_v3]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [melee8x8Mixed6]
+rounds: 4
+batches: 10
+jobs: 5
+
+args:
+  max_steps: 1000
+  tasks_update_interval: 50
+  temperature: 0.7
+  max_tokens: 256

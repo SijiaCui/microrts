@@ -1,0 +1,17 @@
+# Prompt baselines (Qwen/Qwen3-32B) on basesWorkers16x16 (100 games).
+
+blue:
+  - Qwen/Qwen3-32B@zero_shot
+  - Qwen/Qwen3-32B@few_shot
+  - Qwen/Qwen3-32B@few_shot_w_tips
+  - Qwen/Qwen3-32B@few_shot_w_reflect
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers16x16]
+rounds: 5
+jobs: 4
+
+args:
+  max_steps: 4000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 512

@@ -1,0 +1,15 @@
+# Frozen B10 eval of qwen3_14b_seer_v3_8x8_s2 vs 5 training bots + unseen mayari (120 games).
+
+blue: [Qwen/Qwen3-14B@seer_v3]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI, mayari]
+maps: [basesWorkers8x8]
+rounds: 20
+jobs: 4
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256
+  freeze_experience: true
+  experience_dir: runs/qwen3_14b_seer_v3_8x8_s2/experience

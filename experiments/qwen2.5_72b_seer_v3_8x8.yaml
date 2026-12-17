@@ -1,0 +1,14 @@
+# seer_v3 (Qwen/Qwen2.5-72B-Instruct) online learning on basesWorkers8x8 (200 games).
+
+blue: [Qwen/Qwen2.5-72B-Instruct@seer_v3]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 4
+batches: 10
+jobs: 4
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256

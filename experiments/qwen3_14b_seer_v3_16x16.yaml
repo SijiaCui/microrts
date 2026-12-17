@@ -1,0 +1,14 @@
+# seer_v3 (Qwen/Qwen3-14B) online 16x16 pool builder (200 games).
+
+blue: [Qwen/Qwen3-14B@seer_v3]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers16x16]
+rounds: 4
+batches: 10
+jobs: 4
+
+args:
+  max_steps: 4000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 512
