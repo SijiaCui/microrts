@@ -1,0 +1,17 @@
+# Prompt baselines (LLM-Research/Meta-Llama-3.1-8B-Instruct) on basesWorkers8x8 (100 games).
+
+blue:
+  - LLM-Research/Meta-Llama-3.1-8B-Instruct@zero_shot
+  - LLM-Research/Meta-Llama-3.1-8B-Instruct@few_shot
+  - LLM-Research/Meta-Llama-3.1-8B-Instruct@few_shot_w_tips
+  - LLM-Research/Meta-Llama-3.1-8B-Instruct@few_shot_w_reflect
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers8x8]
+rounds: 5
+jobs: 5
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256

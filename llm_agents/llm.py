@@ -105,6 +105,14 @@ def make_llm(engine: str, temperature: float, max_tokens: int):
             else:
                 request["extra_body"] = {"enable_thinking": False}
         return ChatLLM(client, **request)
+    if "llama" in name:
+        client = OpenAI(
+            base_url=os.getenv("SILICONFLOW_BASE_URL", "https://api.siliconflow.cn/v1"),
+            api_key=_key("FLOW_API_KEY", "VLLM_API_KEY"),
+            timeout=60.0,
+            max_retries=3,
+        )
+        return ChatLLM(client, **request)
     if "gpt" in name or "o1" in name:
         client = OpenAI(base_url=os.getenv("OPENAI_API_BASE"), api_key=os.getenv("OPENAI_API_KEY"))
         if "gpt" not in name:  # o1 reasoning models

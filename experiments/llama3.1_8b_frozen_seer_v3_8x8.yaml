@@ -1,0 +1,15 @@
+# Frozen B10 eval of llama3.1_8b_seer_v3_8x8 vs 6 bots incl. mayari (120 games).
+
+blue: [LLM-Research/Meta-Llama-3.1-8B-Instruct@seer_v3]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI, mayari]
+maps: [basesWorkers8x8]
+rounds: 20
+jobs: 5
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256
+  freeze_experience: true
+  experience_dir: runs/llama3.1_8b_seer_v3_8x8/experience

@@ -256,26 +256,30 @@ def step_keys(step: dict, spatial: bool = False, advance: bool = False) -> tuple
 
 
 def apply_utility(experiences: list, outcomes: list, spatial: bool = False,
-                  empirical_prior: bool = False, lcb: bool = False, advance: bool = False) -> None:
+                  empirical_prior: bool = False, lcb: bool = False, advance: bool = False,
+                  phase_scoped: bool = False) -> None:
     """Attach smoothed empirical win-rate `utility` in [0, 1) to each experience from past outcomes.
 
-    Each outcome game contributes at most once per (intent, plan_hash) and per (intent, plan_sigs).
+    Each outcome game contributes at most once per (intent, [is_opening,] plan_hash) and per
+    (intent, plan_sigs).
     - Default (`seer_fb`): hierarchical Beta smoothing with p0=0.5, m=2.
     - `empirical_prior=True` (`seer_eb`): base-rate prior p0=(W+1)/(N+2), m=10.
     - `lcb=True` (`seer_v3`): exact-plan Empirical-Bayes Lower Confidence Bound (p0, m=3,
       u = max(0, mu - sqrt(mu*(1-mu)/(n+m+1)))), preventing winner's-curse selection bias and
       signature-backoff hijacking while preserving fast adaptation on multi-win discoveries.
+    - `phase_scoped=True` (`seer_v4` / `seer_hybrid_v2`): separates step-0 opening utility from
+      mid-game utility so plans successful in mid-game cannot inflate step-0 opening scores.
     """
-    plan_stats = defaultdict(lambda: [0, 0])  # (intent, plan_hash) -> [wins, games]
+    plan_stats = defaultdict(lambda: [0, 0])  # (intent, [is_opening,] plan_hash) -> [wins, games]
     sig_stats = defaultdict(lambda: [0, 0])   # (intent, plan_sigs) -> [wins, games]
     total_wins = 0
     for outcome in outcomes:
         won = 1 if outcome.get("won") else 0
         total_wins += won
         seen_plans, seen_sigs = set(), set()
-        for step in outcome.get("steps", []):
+        for step_idx, step in enumerate(outcome.get("steps", [])):
             step_intent, step_hash, step_sigs = step_keys(step, spatial=spatial, advance=advance)
-            key_p = (step_intent, step_hash)
+            key_p = (step_intent, step_idx == 0, step_hash) if phase_scoped else (step_intent, step_hash)
             key_s = (step_intent, step_sigs)
             if key_p not in seen_plans:
                 seen_plans.add(key_p)
@@ -289,7 +293,12 @@ def apply_utility(experiences: list, outcomes: list, spatial: bool = False,
     if lcb:
         prior_m = 3.0
         for exp in experiences:
-            w_p, n_p = plan_stats.get((exp["intent"], exp.get("plan_hash", "")), (0, 0))
+            key_p = (
+                (exp["intent"], exp.get("plan_index") == 0, exp.get("plan_hash", ""))
+                if phase_scoped
+                else (exp["intent"], exp.get("plan_hash", ""))
+            )
+            w_p, n_p = plan_stats.get(key_p, (0, 0))
             mu = (w_p + prior_m * p0) / (n_p + prior_m)
             std = math.sqrt(mu * (1.0 - mu) / (n_p + prior_m + 1.0))
             exp["utility"] = max(0.0, mu - std)
@@ -297,7 +306,12 @@ def apply_utility(experiences: list, outcomes: list, spatial: bool = False,
         return
     prior_m = 10.0 if empirical_prior else 2.0
     for exp in experiences:
-        w_p, n_p = plan_stats.get((exp["intent"], exp.get("plan_hash", "")), (0, 0))
+        key_p = (
+            (exp["intent"], exp.get("plan_index") == 0, exp.get("plan_hash", ""))
+            if phase_scoped
+            else (exp["intent"], exp.get("plan_hash", ""))
+        )
+        w_p, n_p = plan_stats.get(key_p, (0, 0))
         w_s, n_s = sig_stats.get((exp["intent"], exp.get("plan_sigs", ())), (0, 0))
         # leave-one-plan-out signature prior so plan's own games are not double-counted
         other_w, other_n = max(w_s - w_p, 0), max(n_s - n_p, 0)
@@ -333,7 +347,8 @@ def seed_records(examples: str, map_name: str) -> list:
 
 def recall(experiences: list, current: dict, weights, k: int,
            dedup_plan: bool = False, filter_side: bool = False, prefer_fast: bool = False,
-           gate_utility: bool = False, diverse_opening: bool = False) -> list:
+           gate_utility: bool = False, diverse_opening: bool = False,
+           phase_scoped: bool = False) -> list:
     """The top k experiences for the current keys, at most one per game, best first:
     [(score, s1, s2, s3, experience)].
 
@@ -343,6 +358,7 @@ def recall(experiences: list, current: dict, weights, k: int,
     prefer_fast breaks score ties by shorter end_step before recency.
     gate_utility multiplies the utility term by s1^2 so mismatched states cannot hijack top-1.
     diverse_opening ensures the opening-step (empty signature_set) menu prioritizes distinct plan_sigs.
+    phase_scoped requires opening/midgame phase alignment in s3 for non-seed experiences.
     """
     if k <= 0:
         return []
@@ -352,14 +368,17 @@ def recall(experiences: list, current: dict, weights, k: int,
         w1, w2, w3 = weights
         w4 = 0.0
     dims = len(current["state"])
+    current_opening = not current["signature_set"]
     scored = []
     for index, exp in enumerate(experiences):
-        if filter_side and not exp["game"].startswith("seed:") and exp["side"] != current["side"]:
+        is_seed = exp["game"].startswith("seed:")
+        if filter_side and not is_seed and exp["side"] != current["side"]:
             continue
         s1 = 1 - math.dist(current["state"], exp["state"]) / math.sqrt(dims)
         used = current["signature_set"]
         s2 = len(used & exp["signature_set"]) / len(used) if used else 0.0
-        s3 = float(current["intent"] == exp["intent"])
+        phase_ok = (not phase_scoped) or is_seed or ((exp.get("plan_index") == 0) == current_opening)
+        s3 = float(current["intent"] == exp["intent"] and phase_ok)
         u = exp.get("utility", 0.5)
         u_term = (s1 * s1 * u) if gate_utility else u
         score = w1 * s1 + w2 * s2 + w3 * s3 + w4 * u_term

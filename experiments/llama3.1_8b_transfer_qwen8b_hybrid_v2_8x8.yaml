@@ -1,0 +1,15 @@
+# Cross-family experience transfer: Llama-3.1-8B@seer_hybrid_v2 using Qwen3-8B champion pool (120 games).
+
+blue: [LLM-Research/Meta-Llama-3.1-8B-Instruct@seer_hybrid_v2]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI, mayari]
+maps: [basesWorkers8x8]
+rounds: 20
+jobs: 5
+
+args:
+  max_steps: 2000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256
+  freeze_experience: true
+  experience_file: runs/seer_hybrid_8x8/experience/Qwen-Qwen3-8B@seer_hybrid.jsonl

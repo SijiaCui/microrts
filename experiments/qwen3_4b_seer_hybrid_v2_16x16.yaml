@@ -1,0 +1,14 @@
+# seer_hybrid_v2 (Qwen/Qwen3-4B) online 16x16 (200 games).
+
+blue: [Qwen/Qwen3-4B@seer_hybrid_v2]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [basesWorkers16x16]
+rounds: 4
+batches: 10
+jobs: 4
+
+args:
+  max_steps: 4000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 512
