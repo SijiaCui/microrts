@@ -9,6 +9,7 @@ If the agent has end_game(won, game), the game loop calls it once the game is ov
 
 To add a method: write a class here (or subclass PromptAgent) and add it to METHODS.
 """
+import math
 import os
 import random
 
@@ -87,10 +88,15 @@ class SeerAgent:
     - seer_v3 / seer_opp_v3: exact-plan Empirical-Bayes LCB utility (p0, m=3, mu - std),
       similarity-gated utility (s1^2 * u), opening-menu signature diversity, and enemy_advance
       spatial rush feature.
-    - seer_v3_k1: seer_v3 with top_k=1 (isolates single-example focus without menu distraction).
+    - seer_v3_k1 / seer_v3_copy: seer_v3 with top_k=1 (isolates single-example focus) or
+      direct top-1 copy (0 LLM calls) using the same EB-LCB scoring.
     - seer_hybrid: seer_v3_k1 plus confidence-gated direct top-1 execution (0 LLM calls when
       non-seed s1>=0.90, s3=1, n>=2, u>=max(0.25, p0-0.05), with 25% online exploration rate
       and 100% direct exploitation when frozen).
+    - seer_v4 / seer_hybrid_v2: phase-scoped (opening vs midgame) utility and s3 alignment
+      eliminating mid-game credit contamination of step-0 openings; seer_hybrid_v2 also adds
+      an anti-stall guard that falls back to the LLM if a direct-copied plan repeats without
+      advancing game state (s1_prev >= 0.95).
     - seer_fb_k1 / seer_fb_copy: causal ablation variants of seer_fb (top_k=1 menu size, or
       direct top-1 plan copy without calling the LLM when recalled is non-empty).
     options: experience_path (the pool's JSONL file; None keeps nothing), batch (recall
@@ -111,17 +117,20 @@ class SeerAgent:
         same_opponent = method.startswith("seer_opp")
         with_tips = method.endswith("_w_tips")
         base = method[:-7] if with_tips else method
-        self.copy_top1 = base == "seer_fb_copy"
-        self.hybrid = base == "seer_hybrid"
-        self.top_k = 1 if base in ("seer_fb_k1", "seer_v3_k1", "seer_hybrid") else self.top_k
+        self.copy_top1 = base in ("seer_fb_copy", "seer_v3_copy")
+        self.hybrid = base in ("seer_hybrid", "seer_hybrid_v2")
+        self.phase_scoped = base in ("seer_v4", "seer_hybrid_v2")
+        self.anti_stall = base == "seer_hybrid_v2"
+        self.top_k = 1 if base in ("seer_fb_k1", "seer_v3_k1", "seer_v3_copy", "seer_hybrid", "seer_hybrid_v2") else self.top_k
         self.eb = base.endswith("_eb")
-        self.lcb = base in ("seer_v3", "seer_opp_v3", "seer_v3_k1", "seer_hybrid")
+        self.lcb = base in ("seer_v3", "seer_opp_v3", "seer_v3_k1", "seer_v3_copy", "seer_hybrid", "seer_v4", "seer_hybrid_v2")
         self.v2 = base in (
             "seer_v2", "seer_fb", "seer_opp_fb", "seer_eb", "seer_opp_eb",
-            "seer_v3", "seer_opp_v3", "seer_v3_k1", "seer_hybrid", "seer_fb_k1", "seer_fb_copy",
+            "seer_v3", "seer_opp_v3", "seer_v3_k1", "seer_v3_copy", "seer_hybrid",
+            "seer_v4", "seer_hybrid_v2", "seer_fb_k1", "seer_fb_copy",
         )
-        self.use_feedback = base.endswith(("_fb", "_eb", "_v3")) or base in (
-            "seer_fb_k1", "seer_fb_copy", "seer_v3_k1", "seer_hybrid",
+        self.use_feedback = base.endswith(("_fb", "_eb", "_v3", "_v4")) or base in (
+            "seer_fb_k1", "seer_fb_copy", "seer_v3_k1", "seer_v3_copy", "seer_hybrid", "seer_hybrid_v2",
         )
         self.weights = self.eb_weights if self.eb else self.fb_weights if self.use_feedback else self.weights
         self.template = PROMPT_TEMPLATES["few_shot_w_tips" if with_tips else "few_shot"]
@@ -138,6 +147,7 @@ class SeerAgent:
             exp.apply_utility(
                 self.experiences, outcomes, spatial=self.v2,
                 empirical_prior=self.eb, lcb=self.lcb, advance=self.lcb,
+                phase_scoped=self.phase_scoped,
             )
         self.pool_info = (
             f"Experience pool: {len(seeds)} seed + {len(stored)} stored plans"
@@ -151,6 +161,8 @@ class SeerAgent:
         self.history = []  # this game's plans with tasks, as pool records
         self.step_outcomes = []  # situation and plan of each plan with tasks (feedback methods)
         self.used = set()  # the task signatures this game has used
+        self._last_direct_plan = None
+        self._last_state = None
 
     def run(self, obs_text: str) -> str:
         plan_index = self.plans
@@ -168,6 +180,7 @@ class SeerAgent:
             prefer_fast=self.v2,
             gate_utility=self.lcb,
             diverse_opening=self.lcb,
+            phase_scoped=self.phase_scoped,
         )
         if self.use_feedback:
             w1, w2, w3, w4 = self.weights
@@ -196,6 +209,16 @@ class SeerAgent:
                 and top_e.get("utility_n", 0) >= 2
                 and top_e.get("utility", 0.0) >= max(0.25, self.p0 - 0.05)
             )
+            if (
+                confident
+                and self.anti_stall
+                and self._last_direct_plan == top_e.get("plan_hash")
+                and self._last_state is not None
+            ):
+                s1_prev = 1.0 - math.dist(current["state"], self._last_state) / math.sqrt(len(current["state"]))
+                if s1_prev >= 0.95:
+                    confident = False
+                    print(f"Hybrid gate: anti-stall fallback to LLM (s1_prev={s1_prev:.2f})")
             if confident and (self.pool.freeze or random.random() >= 0.25):
                 direct_copy = True
                 print(
@@ -204,8 +227,12 @@ class SeerAgent:
                 )
         print(prompt)
         if direct_copy:
+            self._last_direct_plan = recalled[0][4].get("plan_hash")
+            self._last_state = current["state"]
             response = recalled[0][4]["plan"]
         else:
+            self._last_direct_plan = None
+            self._last_state = None
             response = self.llm(prompt)
         tasks = exp.filter_tasks(parse_task(response, verbose=False), obs_text)[: exp.MAX_PLAN_TASKS]
         plan_sigs = exp.signatures(tasks)
@@ -264,7 +291,8 @@ for _name in (
     "seer", "seer_w_tips", "seer_opp", "seer_v2",
     "seer_fb", "seer_fb_w_tips", "seer_opp_fb",
     "seer_eb", "seer_opp_eb",
-    "seer_v3", "seer_opp_v3", "seer_v3_k1", "seer_hybrid",
+    "seer_v3", "seer_opp_v3", "seer_v3_k1", "seer_v3_copy", "seer_hybrid",
+    "seer_v4", "seer_hybrid_v2",
     "seer_fb_k1", "seer_fb_copy",
 ):
     METHODS[_name] = SeerAgent

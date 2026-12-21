@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import yaml
 
 from benchmark.evaluate import evaluate
+from benchmark.pack_runs import pack_experiment
 from benchmark.utils import AI_MAPPING, MAPS, experience_path
 from llm_agents import METHODS, make_agent
 from llm_agents.experience import ExperiencePool
@@ -117,6 +118,7 @@ def main():
     parser = argparse.ArgumentParser(description="Run an experiment YAML from experiments/.")
     parser.add_argument("experiment", help="path to experiments/<name>.yaml")
     parser.add_argument("--dry_run", action="store_true", help="print the games, don't run them")
+    parser.add_argument("--no-pack", action="store_true", help="keep unpacked per-game run.log/replay.html folders")
     opts = parser.parse_args()
     with open(opts.experiment) as f:
         config = yaml.safe_load(f)
@@ -163,6 +165,19 @@ def main():
     if os.path.isdir(runs_dir):
         print("\n" + evaluate([runs_dir], os.path.join(runs_dir, "summary.md")))
         print(f"-> {runs_dir}/summary.md, results.csv, results.log")
+        if not opts.no_pack and failures == 0:
+            stats = pack_experiment(runs_dir, compress_pools=True, remove_raw=True, verify=True)
+            packed_mb = (stats["logs_xz_bytes"] + stats["replays_xz_bytes"] + stats["pools_xz_bytes"]) / 1e6
+            raw_mb = stats["raw_bytes"] / 1e6
+            print(
+                f"-> packed {stats['games_packed']} games + {stats['pools_packed']} pools "
+                f"({raw_mb:.1f} MB -> {packed_mb:.2f} MB) in {runs_dir}/"
+            )
+        elif not opts.no_pack and failures:
+            print(
+                f"-> skipped auto-pack due to {failures} failed game(s); "
+                f"run `python -m benchmark.pack_runs pack {runs_dir}` after inspection."
+            )
     if failures:
         sys.exit(f"{failures} of {total} games failed")
 

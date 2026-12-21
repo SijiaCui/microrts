@@ -143,11 +143,19 @@ def agent_options(args, label: str, opponent: str) -> dict:
 def make_run_dir(args, blue: str, red: str) -> str:
     """Create a new runs/<exp>/<blue>_vs_<red>/<map>_<i>/ holding the run's configs.yaml.
 
-    Slashes in the names (e.g. Qwen/Qwen3-8B) become dashes.
+    Slashes in the names (e.g. Qwen/Qwen3-8B) become dashes. Skips round numbers already
+    stored in packed archives (logs.jsonl.xz / results.csv) so reruns never collide.
     """
-    match = f"{blue}_vs_{red}"
-    base = os.path.join("runs", *(name.replace("/", "-") for name in (args.exp, match, args.map)))
-    for i in itertools.count(1):
+    from benchmark.pack_runs import list_packed_rounds
+
+    exp_clean = args.exp.replace("/", "-")
+    match_clean = f"{blue}_vs_{red}".replace("/", "-")
+    map_clean = args.map.replace("/", "-")
+    exp_dir = os.path.join("runs", exp_clean)
+    packed_rounds = list_packed_rounds(exp_dir, match_clean, map_clean) if os.path.isdir(exp_dir) else []
+    start = max(packed_rounds, default=0) + 1
+    base = os.path.join(exp_dir, match_clean, map_clean)
+    for i in itertools.count(start):
         run_dir = f"{base}_{i}"
         try:
             os.makedirs(run_dir)

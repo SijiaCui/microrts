@@ -1,0 +1,11 @@
+# Rule-based bot round-robin on TwoBasesWorkers8x8 (8 bots x 8 bots x 3 rounds = 192 games).
+
+blue: [randomBiasedAI, randomAI, passiveAI, workerRushAI, lightRushAI, coacAI, naiveMCTSAI, mayari]
+red: [randomBiasedAI, randomAI, passiveAI, workerRushAI, lightRushAI, coacAI, naiveMCTSAI, mayari]
+maps: [TwoBasesWorkers8x8]
+rounds: 3
+jobs: 8
+
+args:
+  max_steps: 2500
+  save_replay: false

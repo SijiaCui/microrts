@@ -1,0 +1,14 @@
+# seer_hybrid_v2 (Qwen/Qwen3-32B) zero-seed online learning on TwoBasesWorkers8x8 (200 games).
+
+blue: [Qwen/Qwen3-32B@seer_hybrid_v2]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI]
+maps: [TwoBasesWorkers8x8]
+rounds: 4
+batches: 10
+jobs: 4
+
+args:
+  max_steps: 2500
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 256

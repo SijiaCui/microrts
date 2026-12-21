@@ -1,0 +1,15 @@
+# 72B 16x16 Copy-vs-Adapt ablation: 0-LLM pure top-1 copy on 72B seer_v3 pool (120 games).
+
+blue: [Qwen/Qwen2.5-72B-Instruct@seer_v3_copy]
+red: [randomBiasedAI, lightRushAI, naiveMCTSAI, workerRushAI, coacAI, mayari]
+maps: [basesWorkers16x16]
+rounds: 20
+jobs: 6
+
+args:
+  max_steps: 4000
+  tasks_update_interval: 100
+  temperature: 0.7
+  max_tokens: 512
+  freeze_experience: true
+  experience_file: runs/qwen2.5_72b_seer_v3_16x16/experience/Qwen-Qwen2.5-72B-Instruct@seer_v3.jsonl

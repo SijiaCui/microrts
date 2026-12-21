@@ -9,19 +9,11 @@ import sys
 import yaml
 
 from benchmark.metric import METRICS
+from benchmark.pack_runs import LOGS_ARCHIVE, decode_log_record_text, iter_packed_logs
 
 
-def get_result(run_dir, blue, red):
-    """(winner, point, detail, llm_errors) of one game, None if it has no result (e.g. it crashed).
-
-    point is +1 for a blue win, -1 for a red win and 0 for a draw. llm_errors counts the
-    plans whose LLM call failed.
-    """
-    log_path = os.path.join(run_dir, "run.log")
-    if not os.path.exists(log_path):
-        return None
-    with open(log_path) as f:
-        text = f.read()
+def get_result_from_text(text: str, blue: str, red: str):
+    """(winner, point, detail, llm_errors) parsed from run.log text, None if incomplete."""
     if "Game over" not in text:
         return None
     detail = "Game over" + text.split("Game over")[-1]
@@ -35,6 +27,31 @@ def get_result(run_dir, blue, red):
         return winner, -1, detail, errors
     # older logs name the winner without its side
     return winner, 1 if blue in winner else -1 if red in winner else 0, detail, errors
+
+
+def get_result(run_dir, blue, red):
+    """(winner, point, detail, llm_errors) of one game, None if it has no result (e.g. it crashed).
+
+    point is +1 for a blue win, -1 for a red win and 0 for a draw. llm_errors counts the
+    plans whose LLM call failed.
+    """
+    log_path = os.path.join(run_dir, "run.log")
+    if not os.path.exists(log_path):
+        return None
+    with open(log_path) as f:
+        text = f.read()
+    return get_result_from_text(text, blue, red)
+
+
+def parse_batch_text(configs_text):
+    """The sweep batch from configs.yaml text, None if absent."""
+    if not configs_text:
+        return None
+    try:
+        data = yaml.safe_load(configs_text)
+        return data.get("batch") if isinstance(data, dict) else None
+    except yaml.YAMLError:
+        return None
 
 
 def run_batch(run_dir):
@@ -75,30 +92,53 @@ def csv_row(experiment, match, blue, red, run, point, detail, llm_errors, batch=
 
 
 def extract_results(runs_dir, write: bool = True):
-    """Read every <blue>_vs_<red>/<map>_<i> game in runs_dir, and optionally write
-    results.log and results.csv there (when write=True).
+    """Read every <blue>_vs_<red>/<map>_<i> game in runs_dir (from packed logs.jsonl.xz
+    and/or unpacked folders), and optionally write results.log and results.csv (when write=True).
 
     Returns (rows, no_result): the results.csv rows, and the run folders without a result.
     """
     experiment = os.path.basename(os.path.normpath(runs_dir))
-    matches, rows, no_result = {}, [], []
+    # Collect games per match from packed archive first, then let unpacked folders override/extend
+    by_match = {}  # match -> {run: (result_tuple, batch, run_dir)}
+
+    if os.path.exists(os.path.join(runs_dir, LOGS_ARCHIVE)):
+        for rec in iter_packed_logs(runs_dir):
+            match = rec["match"]
+            run = rec["run"]
+            if "_vs_" not in match:
+                continue
+            blue, red = match.split("_vs_", 1)
+            text = decode_log_record_text(rec)
+            result = get_result_from_text(text, blue, red)
+            meta = rec.get("meta")
+            batch = meta["batch"] if isinstance(meta, dict) and "batch" in meta else parse_batch_text(rec.get("configs"))
+            by_match.setdefault(match, {})[run] = (result, batch, os.path.join(runs_dir, match, run))
+
     for match in sorted(os.listdir(runs_dir)):
         match_dir = os.path.join(runs_dir, match)
         if not os.path.isdir(match_dir) or "_vs_" not in match:
             continue
         blue, red = match.split("_vs_", 1)
-        rounds = []
-        for run in sorted(os.listdir(match_dir), key=round_index):
+        by_match.setdefault(match, {})
+        for run in sorted(os.listdir(match_dir)):
             run_dir = os.path.join(match_dir, run)
             if not os.path.isdir(run_dir):
                 continue
             result = get_result(run_dir, blue, red)
+            by_match[match][run] = (result, run_batch(run_dir), run_dir)
+
+    matches, rows, no_result = {}, [], []
+    for match in sorted(by_match):
+        blue, red = match.split("_vs_", 1)
+        rounds = []
+        for run in sorted(by_match[match], key=lambda r: (round_index(r), r)):
+            result, batch, run_dir = by_match[match][run]
             if not result:
                 no_result.append(run_dir)
                 continue
             winner, point, detail, errors = result
             rounds.append((run, winner, point, detail))
-            rows.append(csv_row(experiment, match, blue, red, run, point, detail, errors, run_batch(run_dir)))
+            rows.append(csv_row(experiment, match, blue, red, run, point, detail, errors, batch))
         matches[match.replace("_vs_", " vs ", 1)] = rounds
 
     if write:

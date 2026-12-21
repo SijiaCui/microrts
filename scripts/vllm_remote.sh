@@ -73,8 +73,15 @@ stop_remote() {
 }
 
 start_remote() {
-    local model="${1:?Usage: $0 start <Qwen3-0.6B|Qwen3-1.7B|Qwen3-4B|Qwen3-8B|Qwen3-14B|Qwen3-32B>}"
-    local expected_id="Qwen/${model#Qwen/}"
+    local model="${1:?Usage: $0 start <Qwen3-8B|Qwen/Qwen2.5-72B-Instruct|LLM-Research/Meta-Llama-3.1-8B-Instruct>}"
+    local expected_id
+    if [[ "$model" == /* ]]; then
+        expected_id="$(basename "$(dirname "$model")")/$(basename "$model")"
+    elif [[ "$model" == */* ]]; then
+        expected_id="$model"
+    else
+        expected_id="Qwen/${model}"
+    fi
 
     # Reuse already-running managed vLLM if it is serving the requested model
     if ssh -o ConnectTimeout=10 "$REMOTE_HOST" "[ -f '$REMOTE_PID_FILE' ] && kill -0 \$(cat '$REMOTE_PID_FILE') 2>/dev/null"; then

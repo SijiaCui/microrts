@@ -26,8 +26,10 @@ Two things are stored as computed: an experience's `signatures` (its game's task
 signatures so far, used by s2), and the keys of outcome steps written before steps kept
 their text. Changing signature() makes those stale.
 """
+import gzip
 import hashlib
 import json
+import lzma
 import math
 import os
 import re
@@ -256,26 +258,30 @@ def step_keys(step: dict, spatial: bool = False, advance: bool = False) -> tuple
 
 
 def apply_utility(experiences: list, outcomes: list, spatial: bool = False,
-                  empirical_prior: bool = False, lcb: bool = False, advance: bool = False) -> None:
+                  empirical_prior: bool = False, lcb: bool = False, advance: bool = False,
+                  phase_scoped: bool = False) -> None:
     """Attach smoothed empirical win-rate `utility` in [0, 1) to each experience from past outcomes.
 
-    Each outcome game contributes at most once per (intent, plan_hash) and per (intent, plan_sigs).
+    Each outcome game contributes at most once per (intent, [is_opening,] plan_hash) and per
+    (intent, plan_sigs).
     - Default (`seer_fb`): hierarchical Beta smoothing with p0=0.5, m=2.
     - `empirical_prior=True` (`seer_eb`): base-rate prior p0=(W+1)/(N+2), m=10.
     - `lcb=True` (`seer_v3`): exact-plan Empirical-Bayes Lower Confidence Bound (p0, m=3,
       u = max(0, mu - sqrt(mu*(1-mu)/(n+m+1)))), preventing winner's-curse selection bias and
       signature-backoff hijacking while preserving fast adaptation on multi-win discoveries.
+    - `phase_scoped=True` (`seer_v4` / `seer_hybrid_v2`): separates step-0 opening utility from
+      mid-game utility so plans successful in mid-game cannot inflate step-0 opening scores.
     """
-    plan_stats = defaultdict(lambda: [0, 0])  # (intent, plan_hash) -> [wins, games]
+    plan_stats = defaultdict(lambda: [0, 0])  # (intent, [is_opening,] plan_hash) -> [wins, games]
     sig_stats = defaultdict(lambda: [0, 0])   # (intent, plan_sigs) -> [wins, games]
     total_wins = 0
     for outcome in outcomes:
         won = 1 if outcome.get("won") else 0
         total_wins += won
         seen_plans, seen_sigs = set(), set()
-        for step in outcome.get("steps", []):
+        for step_idx, step in enumerate(outcome.get("steps", [])):
             step_intent, step_hash, step_sigs = step_keys(step, spatial=spatial, advance=advance)
-            key_p = (step_intent, step_hash)
+            key_p = (step_intent, step_idx == 0, step_hash) if phase_scoped else (step_intent, step_hash)
             key_s = (step_intent, step_sigs)
             if key_p not in seen_plans:
                 seen_plans.add(key_p)
@@ -289,7 +295,12 @@ def apply_utility(experiences: list, outcomes: list, spatial: bool = False,
     if lcb:
         prior_m = 3.0
         for exp in experiences:
-            w_p, n_p = plan_stats.get((exp["intent"], exp.get("plan_hash", "")), (0, 0))
+            key_p = (
+                (exp["intent"], exp.get("plan_index") == 0, exp.get("plan_hash", ""))
+                if phase_scoped
+                else (exp["intent"], exp.get("plan_hash", ""))
+            )
+            w_p, n_p = plan_stats.get(key_p, (0, 0))
             mu = (w_p + prior_m * p0) / (n_p + prior_m)
             std = math.sqrt(mu * (1.0 - mu) / (n_p + prior_m + 1.0))
             exp["utility"] = max(0.0, mu - std)
@@ -297,7 +308,12 @@ def apply_utility(experiences: list, outcomes: list, spatial: bool = False,
         return
     prior_m = 10.0 if empirical_prior else 2.0
     for exp in experiences:
-        w_p, n_p = plan_stats.get((exp["intent"], exp.get("plan_hash", "")), (0, 0))
+        key_p = (
+            (exp["intent"], exp.get("plan_index") == 0, exp.get("plan_hash", ""))
+            if phase_scoped
+            else (exp["intent"], exp.get("plan_hash", ""))
+        )
+        w_p, n_p = plan_stats.get(key_p, (0, 0))
         w_s, n_s = sig_stats.get((exp["intent"], exp.get("plan_sigs", ())), (0, 0))
         # leave-one-plan-out signature prior so plan's own games are not double-counted
         other_w, other_n = max(w_s - w_p, 0), max(n_s - n_p, 0)
@@ -333,7 +349,8 @@ def seed_records(examples: str, map_name: str) -> list:
 
 def recall(experiences: list, current: dict, weights, k: int,
            dedup_plan: bool = False, filter_side: bool = False, prefer_fast: bool = False,
-           gate_utility: bool = False, diverse_opening: bool = False) -> list:
+           gate_utility: bool = False, diverse_opening: bool = False,
+           phase_scoped: bool = False) -> list:
     """The top k experiences for the current keys, at most one per game, best first:
     [(score, s1, s2, s3, experience)].
 
@@ -343,6 +360,7 @@ def recall(experiences: list, current: dict, weights, k: int,
     prefer_fast breaks score ties by shorter end_step before recency.
     gate_utility multiplies the utility term by s1^2 so mismatched states cannot hijack top-1.
     diverse_opening ensures the opening-step (empty signature_set) menu prioritizes distinct plan_sigs.
+    phase_scoped requires opening/midgame phase alignment in s3 for non-seed experiences.
     """
     if k <= 0:
         return []
@@ -352,14 +370,17 @@ def recall(experiences: list, current: dict, weights, k: int,
         w1, w2, w3 = weights
         w4 = 0.0
     dims = len(current["state"])
+    current_opening = not current["signature_set"]
     scored = []
     for index, exp in enumerate(experiences):
-        if filter_side and not exp["game"].startswith("seed:") and exp["side"] != current["side"]:
+        is_seed = exp["game"].startswith("seed:")
+        if filter_side and not is_seed and exp["side"] != current["side"]:
             continue
         s1 = 1 - math.dist(current["state"], exp["state"]) / math.sqrt(dims)
         used = current["signature_set"]
         s2 = len(used & exp["signature_set"]) / len(used) if used else 0.0
-        s3 = float(current["intent"] == exp["intent"])
+        phase_ok = (not phase_scoped) or is_seed or ((exp.get("plan_index") == 0) == current_opening)
+        s3 = float(current["intent"] == exp["intent"] and phase_ok)
         u = exp.get("utility", 0.5)
         u_term = (s1 * s1 * u) if gate_utility else u
         score = w1 * s1 + w2 * s2 + w3 * s3 + w4 * u_term
@@ -402,8 +423,40 @@ def _lock(f, exclusive: bool) -> None:
     fcntl.flock(f, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
 
 
+def _resolve_pool_read_path(path: str):
+    """Resolve an experience pool path transparently across .jsonl, .jsonl.xz, and .jsonl.gz."""
+    if not path:
+        return None
+    if os.path.exists(path):
+        return path
+    for ext in (".xz", ".gz"):
+        if not path.endswith(ext) and os.path.exists(path + ext):
+            return path + ext
+    for ext in (".xz", ".gz"):
+        if path.endswith(ext) and os.path.exists(path[: -len(ext)]):
+            return path[: -len(ext)]
+    return None
+
+
+def _read_pool_lines(resolved_path: str) -> list:
+    """Read lines from a plain, .xz, or .gz experience pool file under a shared lock."""
+    if resolved_path.endswith(".xz"):
+        with open(resolved_path, "rb") as raw_f:
+            _lock(raw_f, exclusive=False)
+            with lzma.open(raw_f, "rt", encoding="utf-8") as f:
+                return f.readlines()
+    if resolved_path.endswith(".gz"):
+        with open(resolved_path, "rb") as raw_f:
+            _lock(raw_f, exclusive=False)
+            with gzip.open(raw_f, "rt", encoding="utf-8") as f:
+                return f.readlines()
+    with open(resolved_path, encoding="utf-8") as f:
+        _lock(f, exclusive=False)
+        return f.readlines()
+
+
 class ExperiencePool:
-    """One player's experiences, in a JSONL file shared by its parallel games.
+    """One player's experiences, in a JSONL (or packed JSONL.XZ) file shared by parallel games.
 
     batch: the sweep batch of this game; only records from earlier batches (or without a
     batch) are loaded, so every game of a batch sees the same pool. freeze: never write.
@@ -416,11 +469,10 @@ class ExperiencePool:
         self.opponent = opponent
 
     def _read_matching(self, map_name: str) -> list:
-        if not self.path or not os.path.exists(self.path):
+        resolved = _resolve_pool_read_path(self.path)
+        if not resolved:
             return []
-        with open(self.path, encoding="utf-8") as f:
-            _lock(f, exclusive=False)
-            lines = f.readlines()
+        lines = _read_pool_lines(resolved)
         records = []
         for line in lines:
             try:
@@ -461,11 +513,41 @@ class ExperiencePool:
         return [r for r in self._read_matching(map_name) if r.get("type") == "outcome"]
 
     def add(self, records: list) -> bool:
-        """Append records; False if nothing was written (frozen, no file, nothing to add)."""
+        """Append records; False if nothing was written (frozen, no file, nothing to add).
+
+        If the pool was previously packed to .jsonl.xz/.jsonl.gz, transparently materializes
+        the uncompressed .jsonl under a lock before appending so parallel sweeps stay O(1).
+        """
         if self.freeze or not self.path or not records:
             return False
-        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-        with open(self.path, "a", encoding="utf-8") as f:
+        target = self.path
+        for ext in (".xz", ".gz"):
+            if target.endswith(ext):
+                target = target[: -len(ext)]
+                break
+        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+        # Materialize packed archive if appending to an already-packed experiment
+        if not os.path.exists(target):
+            for ext, opener in ((".xz", lzma.open), (".gz", gzip.open)):
+                packed = target + ext
+                if os.path.exists(packed):
+                    lock_path = target + ".unpack.lock"
+                    with open(lock_path, "a") as lf:
+                        _lock(lf, exclusive=True)
+                        if not os.path.exists(target) and os.path.exists(packed):
+                            with opener(packed, "rb") as src:
+                                data = src.read()
+                            tmp = f"{target}.tmp.{os.getpid()}"
+                            with open(tmp, "wb") as dst:
+                                dst.write(data)
+                            os.replace(tmp, target)
+                            os.remove(packed)
+                    try:
+                        os.remove(lock_path)
+                    except OSError:
+                        pass
+                    break
+        with open(target, "a", encoding="utf-8") as f:
             _lock(f, exclusive=True)
             f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records))
         return True
