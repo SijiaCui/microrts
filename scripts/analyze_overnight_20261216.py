@@ -5,6 +5,7 @@ import glob
 import math
 import os
 import statistics
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -13,6 +14,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 RUNS = ROOT / "runs"
 FIGS = RUNS / "overnight_20261216_figs"
 FIGS.mkdir(parents=True, exist_ok=True)
@@ -69,15 +72,34 @@ def exp_stats(exp_name: str, blue_filter: str = None):
 
 def direct_copy_rate(exp_name: str):
     """Fraction of planning steps executed via 'Hybrid gate: direct copy' in runs/<exp>/."""
+    from benchmark.pack_runs import decode_log_record_text, iter_packed_logs
+
     d = RUNS / exp_name
     if not d.exists():
         return None
+    seen = set()
     recalled = 0
     direct = 0
+    # Prefer any unpacked raw logs if present
     for log_path in d.glob("*/*/run.log"):
+        key = (log_path.parent.parent.name, log_path.parent.name)
+        seen.add(key)
         txt = log_path.read_text(encoding="utf-8", errors="ignore")
         recalled += txt.count("Recalled ")
         direct += txt.count("Hybrid gate: direct copy")
+    # Also read packed logs.jsonl.xz
+    for rec in iter_packed_logs(str(d)):
+        key = (rec["match"], rec["run"])
+        if key in seen:
+            continue
+        meta = rec.get("meta")
+        if isinstance(meta, dict) and "recalled" in meta and "direct_copy" in meta:
+            recalled += meta["recalled"]
+            direct += meta["direct_copy"]
+        else:
+            txt = decode_log_record_text(rec)
+            recalled += txt.count("Recalled ")
+            direct += txt.count("Hybrid gate: direct copy")
     if recalled == 0:
         return None
     return direct / recalled

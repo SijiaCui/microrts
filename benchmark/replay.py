@@ -404,3 +404,70 @@ class ReplayRecorder:
         with open(out_path, "w", encoding="utf-8") as f:
             f.write(html)
         return out_path
+
+
+def _cli() -> None:
+    """List or reconstruct replay.html on demand from a packed (or unpacked) runs/<exp> folder.
+
+    Examples:
+      python -m benchmark.replay runs/seer_hybrid_8x8 --list
+      python -m benchmark.replay runs/seer_hybrid_8x8 <match>/<run> [--out replay.html] [--open]
+    """
+    import argparse
+    import sys
+    import webbrowser
+
+    from benchmark.pack_runs import decode_replay_record_html, iter_packed_replays, read_packed_replay
+
+    parser = argparse.ArgumentParser(
+        description="List or extract replay.html from packed runs/<exp>/replays.jsonl.xz."
+    )
+    parser.add_argument("runs_dir", help="runs/<exp> folder")
+    parser.add_argument("game", nargs="?", help="<match>/<run> to extract (omit with --list)")
+    parser.add_argument("--list", action="store_true", help="List available replays in runs_dir")
+    parser.add_argument("--out", default=None, help="Output replay.html path (default: tmp/replays/...)")
+    parser.add_argument("--open", action="store_true", help="Open the extracted replay.html in browser")
+    opts = parser.parse_args()
+
+    if opts.list or not opts.game:
+        seen = set()
+        if os.path.isdir(opts.runs_dir):
+            for match in sorted(os.listdir(opts.runs_dir)):
+                mdir = os.path.join(opts.runs_dir, match)
+                if not os.path.isdir(mdir) or "_vs_" not in match:
+                    continue
+                for run in sorted(os.listdir(mdir)):
+                    if os.path.exists(os.path.join(mdir, run, "replay.html")):
+                        seen.add((match, run))
+        for rec in iter_packed_replays(opts.runs_dir):
+            seen.add((rec["match"], rec["run"]))
+        for match, run in sorted(seen):
+            print(f"{match}/{run}")
+        print(f"({len(seen)} replays)")
+        return
+
+    match, sep, run = opts.game.partition("/")
+    if not sep:
+        parser.error("game must be <match>/<run>")
+
+    unpacked = os.path.join(opts.runs_dir, match, run, "replay.html")
+    if os.path.exists(unpacked):
+        html = open(unpacked, encoding="utf-8").read()
+    else:
+        rec = read_packed_replay(opts.runs_dir, match, run)
+        if rec is None:
+            sys.exit(f"Replay not found: {opts.runs_dir}/{match}/{run}")
+        html = decode_replay_record_html(rec)
+
+    exp_name = os.path.basename(os.path.normpath(opts.runs_dir))
+    out_path = opts.out or os.path.join("tmp", "replays", exp_name, match, run, "replay.html")
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(html)
+    print(f"-> {out_path}")
+    if opts.open:
+        webbrowser.open(f"file://{os.path.abspath(out_path)}")
+
+
+if __name__ == "__main__":
+    _cli()

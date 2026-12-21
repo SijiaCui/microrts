@@ -26,8 +26,10 @@ Two things are stored as computed: an experience's `signatures` (its game's task
 signatures so far, used by s2), and the keys of outcome steps written before steps kept
 their text. Changing signature() makes those stale.
 """
+import gzip
 import hashlib
 import json
+import lzma
 import math
 import os
 import re
@@ -421,8 +423,40 @@ def _lock(f, exclusive: bool) -> None:
     fcntl.flock(f, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
 
 
+def _resolve_pool_read_path(path: str):
+    """Resolve an experience pool path transparently across .jsonl, .jsonl.xz, and .jsonl.gz."""
+    if not path:
+        return None
+    if os.path.exists(path):
+        return path
+    for ext in (".xz", ".gz"):
+        if not path.endswith(ext) and os.path.exists(path + ext):
+            return path + ext
+    for ext in (".xz", ".gz"):
+        if path.endswith(ext) and os.path.exists(path[: -len(ext)]):
+            return path[: -len(ext)]
+    return None
+
+
+def _read_pool_lines(resolved_path: str) -> list:
+    """Read lines from a plain, .xz, or .gz experience pool file under a shared lock."""
+    if resolved_path.endswith(".xz"):
+        with open(resolved_path, "rb") as raw_f:
+            _lock(raw_f, exclusive=False)
+            with lzma.open(raw_f, "rt", encoding="utf-8") as f:
+                return f.readlines()
+    if resolved_path.endswith(".gz"):
+        with open(resolved_path, "rb") as raw_f:
+            _lock(raw_f, exclusive=False)
+            with gzip.open(raw_f, "rt", encoding="utf-8") as f:
+                return f.readlines()
+    with open(resolved_path, encoding="utf-8") as f:
+        _lock(f, exclusive=False)
+        return f.readlines()
+
+
 class ExperiencePool:
-    """One player's experiences, in a JSONL file shared by its parallel games.
+    """One player's experiences, in a JSONL (or packed JSONL.XZ) file shared by parallel games.
 
     batch: the sweep batch of this game; only records from earlier batches (or without a
     batch) are loaded, so every game of a batch sees the same pool. freeze: never write.
@@ -435,11 +469,10 @@ class ExperiencePool:
         self.opponent = opponent
 
     def _read_matching(self, map_name: str) -> list:
-        if not self.path or not os.path.exists(self.path):
+        resolved = _resolve_pool_read_path(self.path)
+        if not resolved:
             return []
-        with open(self.path, encoding="utf-8") as f:
-            _lock(f, exclusive=False)
-            lines = f.readlines()
+        lines = _read_pool_lines(resolved)
         records = []
         for line in lines:
             try:
@@ -480,11 +513,41 @@ class ExperiencePool:
         return [r for r in self._read_matching(map_name) if r.get("type") == "outcome"]
 
     def add(self, records: list) -> bool:
-        """Append records; False if nothing was written (frozen, no file, nothing to add)."""
+        """Append records; False if nothing was written (frozen, no file, nothing to add).
+
+        If the pool was previously packed to .jsonl.xz/.jsonl.gz, transparently materializes
+        the uncompressed .jsonl under a lock before appending so parallel sweeps stay O(1).
+        """
         if self.freeze or not self.path or not records:
             return False
-        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-        with open(self.path, "a", encoding="utf-8") as f:
+        target = self.path
+        for ext in (".xz", ".gz"):
+            if target.endswith(ext):
+                target = target[: -len(ext)]
+                break
+        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+        # Materialize packed archive if appending to an already-packed experiment
+        if not os.path.exists(target):
+            for ext, opener in ((".xz", lzma.open), (".gz", gzip.open)):
+                packed = target + ext
+                if os.path.exists(packed):
+                    lock_path = target + ".unpack.lock"
+                    with open(lock_path, "a") as lf:
+                        _lock(lf, exclusive=True)
+                        if not os.path.exists(target) and os.path.exists(packed):
+                            with opener(packed, "rb") as src:
+                                data = src.read()
+                            tmp = f"{target}.tmp.{os.getpid()}"
+                            with open(tmp, "wb") as dst:
+                                dst.write(data)
+                            os.replace(tmp, target)
+                            os.remove(packed)
+                    try:
+                        os.remove(lock_path)
+                    except OSError:
+                        pass
+                    break
+        with open(target, "a", encoding="utf-8") as f:
             _lock(f, exclusive=True)
             f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records))
         return True

@@ -10,7 +10,7 @@
 | 绘图与分析依赖 | `uv sync --inexact --extra plot` | `uv sync` 默认不含 `matplotlib`；`--inexact` 避免卸掉其他 extra |
 | API Key | 在 shell 中导出 `FLOW_API_KEY`（SiliconFlow） | 仓库无 `.env` 自动加载；可用 `python -m llm_agents.llm Qwen/Qwen3-8B` 预检 |
 | 并发与防休眠 | `Qwen/Qwen3-8B` 总并发 **12–15**（3 队列 × `jobs: 4~5`）；macOS 必加 `caffeinate -i` | 12–15 并发实测 0 限流错误；5,030 局中唯一 1 次 API 错误由系统休眠引起 |
-| 提交 `runs/` 时机 | 仅在所有 sweep 结束后于 `runs/` 内提交推送，主仓再更新指针 | 运行中提交会捕获半成品对局与追加到一半的 `.jsonl` 池 |
+| 提交 `runs/` 时机 | 仅在所有 sweep 结束后于 `runs/` 内提交推送，主仓再更新指针；sweep 结束会自动无损打包为 `logs.jsonl.xz` / `replays.jsonl.xz` / `experience/*.jsonl.xz`（也可手动 `python -m benchmark.pack_runs pack --all`） | 运行中提交会捕获半成品对局与未压缩池；打包后体积缩小 ~250×、文件数减少 ~80×，且 100% 字节级无损可还原（`benchmark.pack_runs` / `benchmark.replay`） |
 | Prompt 基准稳定性 | 不要修改 `configs/prompts/*.yaml` 与核心模板 | 修改后结果与历史 7,000+ 局基线不可比 |
 
 ## 2. 代码与评测的隐藏约束

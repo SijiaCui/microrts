@@ -17,10 +17,17 @@ This guide covers comparing AIs, both LLM agents and built-in bots, by playing m
    python -m benchmark.sweep experiments/<name>.yaml
    ```
 
-4. **Read the report.** At the end the sweep prints it and writes it to `runs/<name>/summary.md`, next to `results.csv` and `results.log`.
-5. **Look at single games.** Each `runs/<name>/<blue>_vs_<red>/<map>_<i>/` folder holds:
-   - `run.log`: prompts, LLM replies, actions and the result
-   - `replay.html`, saved by default (set `save_replay: false` to disable)
+4. **Read the report.** At the end the sweep prints it and writes it to `runs/<name>/summary.md`, next to `results.csv` and `results.log`, and losslessly packs per-game logs, replays, and experience pools into `logs.jsonl.xz`, `replays.jsonl.xz`, and `experience/*.jsonl.xz` (pass `--no-pack` to keep raw folders).
+5. **Look at single games.**
+   - Unpacked (single-game runs or `--no-pack`): each `runs/<name>/<blue>_vs_<red>/<map>_<i>/` folder holds `run.log`, `configs.yaml`, and `replay.html`.
+   - Packed sweeps: inspect or restore any game byte-for-byte on demand:
+
+     ```bash
+     python -m benchmark.pack_runs cat runs/<name> <match>/<run>                # print exact run.log
+     python -m benchmark.replay runs/<name> --list                              # list replays
+     python -m benchmark.replay runs/<name> <match>/<run> [--open]              # extract exact replay.html
+     python -m benchmark.pack_runs unpack runs/<name> [--match M] [--run R]     # restore raw folders
+     ```
 6. **Merge experiments.** You can evaluate several experiments together, e.g. an LLM run with the bot baselines:
 
    ```bash

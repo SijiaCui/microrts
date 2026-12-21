@@ -9,6 +9,7 @@ plan_calls(runs, exp): every LLM plan call of the SEER games of one experiment, 
 import csv
 import gzip
 import json
+import lzma
 import math
 import os
 import re
@@ -19,6 +20,7 @@ from multiprocessing import Pool
 import numpy as np
 
 from benchmark.metric import METRICS
+from benchmark.pack_runs import LOGS_ARCHIVE, decode_log_record_text, iter_packed_logs
 
 MAP_SHORT = {
     "basesWorkers8x8": "8x8",
@@ -197,13 +199,11 @@ def normalized_plan(text: str, situation: str = None) -> str:
     return exp.format_plan(tasks, max_tasks=None) if tasks else ""
 
 
-def parse_log(path: str) -> dict:
-    """The plan calls of one SEER game's run.log."""
+def parse_log_text(text: str) -> dict:
+    """The plan calls parsed from one SEER game's run.log text."""
     from llm_agents import experience as exp
     from llm_interface.utils import parse_task
 
-    with open(path, errors="replace") as f:
-        text = f.read()
     steps = [(m.start(), int(m.group(1))) for m in STEP_RE.finditer(text)]
     step_pos = [p for p, _ in steps]
     pool = POOL_RE.search(text)
@@ -248,8 +248,20 @@ def parse_log(path: str) -> dict:
     }
 
 
+def parse_log(path: str) -> dict:
+    """The plan calls of one SEER game's run.log."""
+    with open(path, errors="replace") as f:
+        text = f.read()
+    return parse_log_text(text)
+
+
 def _parse_one(path):
     return path, parse_log(path)
+
+
+def _parse_packed_item(item):
+    run_dir, enc, payload = item
+    return run_dir, parse_log_text(decode_log_record_text({"enc": enc, "log": payload}))
 
 
 def plan_calls(runs: str, experiment: str, cache_dir: str, refresh: bool = False, jobs: int = 8) -> dict:
@@ -259,16 +271,34 @@ def plan_calls(runs: str, experiment: str, cache_dir: str, refresh: bool = False
     if os.path.exists(cache) and not refresh:
         with gzip.open(cache, "rt") as f:
             return json.load(f)
+    exp_dir = os.path.join(runs, experiment)
+    out = {}
+    # 1) Read packed logs.jsonl.xz if present
+    if os.path.exists(os.path.join(exp_dir, LOGS_ARCHIVE)):
+        items = [
+            (os.path.join(runs, experiment, rec["match"], rec["run"]), rec.get("enc", "rle1"), rec["log"])
+            for rec in iter_packed_logs(exp_dir)
+        ]
+        if jobs > 1 and len(items) > 1:
+            with Pool(jobs) as pool:
+                out.update(dict(pool.map(_parse_packed_item, items, chunksize=4)))
+        else:
+            out.update(dict(map(_parse_packed_item, items)))
+    # 2) Read any unpacked run.log files (overriding/extending packed entries)
     paths = sorted(
-        os.path.join(runs, experiment, match, run, "run.log")
-        for match in os.listdir(os.path.join(runs, experiment))
-        if "_vs_" in match
-        for run in os.listdir(os.path.join(runs, experiment, match))
-        if os.path.exists(os.path.join(runs, experiment, match, run, "run.log"))
+        os.path.join(exp_dir, match, run, "run.log")
+        for match in os.listdir(exp_dir)
+        if "_vs_" in match and os.path.isdir(os.path.join(exp_dir, match))
+        for run in os.listdir(os.path.join(exp_dir, match))
+        if os.path.exists(os.path.join(exp_dir, match, run, "run.log"))
     )
-    with Pool(jobs) as pool:
-        parsed = dict(pool.map(_parse_one, paths, chunksize=4))
-    out = {os.path.dirname(path): value for path, value in parsed.items()}
+    if paths:
+        if jobs > 1 and len(paths) > 1:
+            with Pool(jobs) as pool:
+                parsed = dict(pool.map(_parse_one, paths, chunksize=4))
+        else:
+            parsed = dict(map(_parse_one, paths))
+        out.update({os.path.dirname(path): value for path, value in parsed.items()})
     with gzip.open(cache, "wt") as f:
         json.dump(out, f)
     return out
@@ -278,9 +308,24 @@ def pool_records(runs: str, experiment: str) -> list:
     """The records of an experiment's experience pool(s), experiences and outcomes."""
     records = []
     folder = os.path.join(runs, experiment, "experience")
-    paths = [os.path.join(folder, n) for n in os.listdir(folder) if n.endswith(".jsonl")] if os.path.isdir(folder) else []
-    for path in sorted(paths):
-        with open(path) as f:
+    if not os.path.isdir(folder):
+        return records
+    # Deduplicate by stem so foo.jsonl and foo.jsonl.xz are never double-counted
+    chosen = {}
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".jsonl"):
+            chosen[name] = os.path.join(folder, name)
+        elif name.endswith(".jsonl.xz"):
+            chosen.setdefault(name[:-3], os.path.join(folder, name))
+        elif name.endswith(".jsonl.gz"):
+            chosen.setdefault(name[:-3], os.path.join(folder, name))
+    for _, path in sorted(chosen.items()):
+        opener = (
+            lzma.open if path.endswith(".xz")
+            else gzip.open if path.endswith(".gz")
+            else open
+        )
+        with opener(path, "rt", encoding="utf-8") as f:
             records += [json.loads(line) for line in f if line.strip()]
     return records
 
